@@ -1,4 +1,9 @@
-//
+// STABLE CNE ModchartEditor.hx ported to NightEngine.
+// Ground truth: mods/Voiid Chronicles/data/states/ModchartEditor.hx (1352 lines).
+// Stable behaviour is kept: hardcoded event types, <Init> preservation, shader
+// init / iTime / speed, setCameraShader and the noteModchart manager.
+// Only NE API shims and script-callback forwarding were added.
+
 import funkin.ui.components.codename.UISliceSprite;
 import funkin.play.components.HudCamera;
 import funkin.states.FreeplayState;
@@ -12,143 +17,67 @@ import funkin.ui.components.codename.UIWindow;
 import funkin.ui.components.codename.UISprite;
 import funkin.ui.components.codename.UISlider;
 import funkin.ui.components.codename.UIUtil;
-import funkin.ui.components.codename.UIContextMenu;
-import haxe.io.Path;
 import funkin.ui.components.codename.UITopMenu;
 import funkin.ui.components.codename.UISubstateWindow;
+import funkin.ui.components.codename.UIState;
+import funkin.ui.debug.editors.EditorTreeMenu;
 import funkin.backend.util.SortedArrayUtil;
 import flixel.input.keyboard.FlxKey;
 import funkin.backend.util.ShaderResizeFix;
 import flixel.addons.display.FlxBackdrop;
-import funkin.ui.debug.editors.charter.CharterQuantButton;
 import openfl.ui.MouseCursor;
 import flixel.group.FlxGroup;
 import flixel.group.FlxSpriteGroup;
 import haxe.xml.Printer;
 import funkin.play.stage.Stage;
-import funkin.ui.MusicBeatGroup;
-import funkin.ui.debug.editors.EditorTreeMenu;
-import haxe.xml.Xml;
+import Xml;
 import funkin.ui.options.Options;
 import funkin.backend.Difficulty;
-import data.classes.ModchartEventObjects;
-import data.classes.UIScrollBarHorizontal;
+import funkin.graphics.shaders.CustomShader;
+import ModchartEventObjects;
+import UIScrollBarHorizontal;
 
-public static var CURRENT_EVENT = null; //event used by edit substate
-public static var EVENT_EDIT_EVENT_SCRIPT = null;
+
+public static var CURRENT_EVENT:EventObject = null; //event used by edit substate
 public static var EVENT_EDIT_CALLBACK:Void->Void = null;
 public static var EVENT_EDIT_CANCEL_CALLBACK:Void->Void = null;
 public static var EVENT_DELETE_CALLBACK:Void->Void = null;
 
-public static var ITEM_EDIT_LOADED_SCRIPTS = ["" => null];
-public static var ITEM_EDIT_SAVE_CALLBACK:Void->Void = null;
-public static var ITEM_EDIT_SAVED_INIT_EVENTS = null;
-
 public static var CURRENT_XML:Xml;
 
-function destroy() {
-	CURRENT_EVENT = null;
-	EVENT_EDIT_EVENT_SCRIPT = null;
-	EVENT_EDIT_CALLBACK = null;
-	EVENT_EDIT_CANCEL_CALLBACK = null;
-	EVENT_DELETE_CALLBACK = null;
-	ITEM_EDIT_SAVE_CALLBACK = null;
-	ITEM_EDIT_SAVED_INIT_EVENTS = null;
-	ITEM_EDIT_LOADED_SCRIPTS = null;
-	CURRENT_XML = null;
-}
+var shaderList:Array<String> = [];
+var shaders:Map<String, CustomShader> = [];
+var iTimeShaders = [];
+var iTimeWithSpeedShaders = [];
 
-public var eventScripts = ["" => null];
-public var itemScripts = ["" => null];
+// Korean TODO: NE 스크립트에서 importScript로 붙인 자식 스크립트는 콜백이 자동 전달되지 않는다.
+var modchartScript:Dynamic = null;
 
-public function callItemScriptFromItem(item, func, args) {
-	var script = itemScripts.get(item.type);
-	if (script != null) {
-		return script.call(func, args);
-	}
-	return null;
-}
+var easeMap = ["" => function(t) {return t;}];
 
-public function callEventScriptFromItem(item, func, args) {
-	//items could technically support multiple types of event based on the name
-	var script = eventScripts.get(callItemScriptFromItem(item, "getEventNameFromItem", [item]));
-	if (script != null) {
-		return script.call(func, args);
-	}
-	return null;
-}
-
-public function callEventScriptFromEvent(e, func, args) {
-	var script = eventScripts.get(e.type);
-	if (script != null) {
-		return script.call(func, args);
-	}
-	return null;
-}
-
-/*
-{
-	name: "",
-	type: "",
-	defaultValue: 0,
-	currentValue: 0,
-	lastValue: -9999
-	property: "",
-	object: null //shader/modifier/whatever idk
-}
-*/
-public var timelineItems = [];
-public var timelineIndexMap = ["" => -1];
-public function createTimelineItem(name, type, object) {
-	if (timelineIndexMap.exists(name)) {
-		trace("duplicate timeline item?");
-	}
-	var timelineItem = {
-		name: name,
-		type: type,
-		defaultValue: 0,
-		currentValue: 0,
-		lastValue: Math.NEGATIVE_INFINITY,
-		property: "",
-		object: object
-	}
-	timelineItems.push(timelineItem);
-	timelineList.push(name);
-	timelineIndexMap.set(name, timelineItems.length-1);
-	return timelineItem;
-}
-var eventRenderer = null;
-var eventIndexList = [0];
+var defaultValueList = ["" => null];
+var currentValueList = ["" => null];
+var eventIndexMap = ["" => 0];
 var events = [];
+var eventGroup = null;
+var eventGroupContainer = null;
 
-//array<String>
-public var timelineList = [];
+var timelineList = [];
+var timelineValueTextList = [];
 
-/*
-{
-	bg: null,
-	nameText: null,
-	valueText: null
-}
-*/
-public var timelineUIList = [];
-
-/*
-{
-	startIndex: -1,
-	endIndex: 0,
-	color: -1,
-	bg: null
-}
-*/
-public var timelineGroups = [];
-
-public var timelineUIBG = new MusicBeatGroup();
-public var timelineUINameText = new MusicBeatGroup();
-public var timelineUIValueText = new MusicBeatGroup();
+var noteModchart:Bool = false;
+var noteModifiers:Array<String> = [];
 
 var conductorSprY:Float = 0.0;
 var vocals:FlxSound;
+
+// Korean TODO: NE Conductor에는 songOffset/getTimeForStep/getStepForTime/curStepFloat/curBeatFloat가 없다.
+// 아래 로컬 값과 Conductor.offset/stepToMs/getStep/curDecStep/curDecBeat 셰임을 사용한다.
+var curStepFloat:Float = 0;
+var curStep:Int = 0;
+var curBeat:Int = 0;
+var curMeasure:Int = 0;
+public var scrollSpeed:Float = 1;
 
 var songPosInfo:UIText;
 
@@ -163,6 +92,7 @@ var camTimelineValueList:FlxCamera;
 var camTimeline:FlxCamera;
 
 var scrollBar:UIScrollBarHorizontal;
+var scrollBarWrapper:Bool = false;
 
 var timelineWindow:UIWindow;
 var beatSeparator:FlxBackdrop;
@@ -176,60 +106,107 @@ var stagePreviewMode = false;
 
 var xml:Xml;
 
-var ROW_SIZE_X = 20.0;
-var ROW_SIZE_Y = 20.0;
-var targetRowSizeX = 20.0;
-var targetRowSizeY = 20.0;
-
-function updateSize() {
-	hoverBox.setGraphicSize(ROW_SIZE_Y,ROW_SIZE_Y);
-	hoverBox.updateHitbox();
-
-	for (i => ui in timelineUIList) {
-		ui.bg.y = ROW_SIZE_Y*i;
-		ui.nameText.y = ROW_SIZE_Y*i;
-		ui.valueText.y = ROW_SIZE_Y*i;
-	}
-}
+var ROW_SIZE = 20;
 
 var topMenu = [];
-var topMenuSpr = null;
+
 var selectionBox:UISliceSprite;
 var selectedEvents = [];
 var clipboard = [];
 
-var snapIndex:Int = 6;
-public var quantButtons:Array<CharterQuantButton> = [];
-public var quant:Int = 16;
-public var quants:Array<Int> = [4, 8, 12, 16, 20, 24, 32, 48, 64, 192]; // different quants
-
 public var strumLines = [];
 public var downscroll = Options.downscroll;
 
-function postCreate() {
-	// CodenameEngine 애드온 호환 shim: NightEngine에는 SONG.speed만 있고
-	// Conductor에 curBeatFloat/beatsPerMeasure/stepsPerBeat가 없다.
-	if (PlayState.SONG != null) {
-		Reflect.setField(PlayState.SONG, "scrollSpeed", PlayState.SONG.speed);
+// NE: FunkinShader uniforms are registered on the first GL draw only. Queue
+// writes to `shader.data.<name>.value` until the ShaderParameter exists.
+var pendingShaderValues:Map<Dynamic, Array<Dynamic>> = [];
+function setValue(v:Dynamic):Array<Dynamic> {
+	if (v is Array) return v;
+	return [v];
+}
+function setShaderVal(shader:Dynamic, name:String, val:Dynamic) {
+	if (shader == null) return;
+	var arr = setValue(val);
+	var p = null;
+	try { p = Reflect.field(shader.data, name); } catch(e) {}
+	if (p != null) {
+		try { Reflect.setField(p, "value", arr); return; } catch(e) {}
 	}
+	var q = pendingShaderValues.get(shader);
+	if (q == null) { q = []; pendingShaderValues.set(shader, q); }
+	q.push({name: name, val: arr});
+}
+function flushShaderValues() {
+	for (shader => q in pendingShaderValues) {
+		var rest = [];
+		for (u in q) {
+			var p = null;
+			try { p = Reflect.field(shader.data, u.name); } catch(e) {}
+			if (p != null) {
+				try { Reflect.setField(p, "value", u.val); } catch(e) {}
+			} else
+				rest.push(u);
+		}
+		if (rest.length == 0) pendingShaderValues.remove(shader);
+		else pendingShaderValues.set(shader, rest);
+	}
+}
+function numVal(v:Dynamic):Float {
+	if (v is Array) return v.length > 0 ? v[0] : 0;
+	if (v == null) return 0;
+	return Std.parseFloat(Std.string(v));
+}
+function shaderNum(shader:Dynamic, name:String):Float {
+	if (shader == null) return 0;
+	var v = null;
+	try { v = shader.hget(name); } catch(e) {}
+	return numVal(v);
+}
+
+function _modchartFileName() {
+	var song = Paths.formatToSongPath(PlayState.SONG.song);
+	var diff = Difficulty.getString().toLowerCase();
+	var fileName = "modchart.xml";
+	if (Paths.fileExists("data/songs/" + song + "/modchart-" + diff + ".xml", TEXT, false))
+		fileName = "modchart-" + diff + ".xml";
+	return fileName;
+}
+function _modchartFSPath(fileName:String):String {
+	var song = Paths.formatToSongPath(PlayState.SONG.song);
+	var rel = 'data/songs/' + song + '/' + fileName;
+	if (Mods.currentModDirectory != null && Mods.currentModDirectory.length > 0)
+		return Paths.mods(Mods.currentModDirectory + '/' + rel);
+	return Paths.getSharedPath(rel);
+}
+
+var __pcStep = "start";
+function __pcLog(step) {
+	__pcStep = step;
+	var f = sys.io.File.append("modchart_restore_debug.txt");
+	f.writeString(step + "\n");
+	f.close();
+}
+
+function postCreate() {
+	try {
+		__postCreateImpl();
+	} catch (e:Dynamic) {
+		__pcLog("ERROR step=" + __pcStep + " e=" + e);
+	}
+}
+
+function __postCreateImpl() {
+	__pcLog("postCreate begin");
+	// NE selection state temporarily switched the active mod so this script could
+	// be found. Restore the original mod directory before loading any assets.
+	var origMod = getVar("MODCHART_ORIG_MOD");
+	if (origMod != null) Mods.currentModDirectory = origMod;
+
+	// CodenameEngine -> NightEngine shims (addon-compatible conductor fields).
 	Reflect.setField(Conductor, "beatsPerMeasure", 4);
 	Reflect.setField(Conductor, "stepsPerBeat", 4);
-
-	eventScripts.clear();
-	for (path in Paths.getFolderContent('data/scripts/modchartEvents/', true, null)) {
-		if (Path.extension(path) == "hx") {
-			var file = CoolUtil.getFilename(path);
-			eventScripts.set(file, importScript("data/scripts/modchartEvents/" + file + ".hx"));
-		}
-	}
-
-	itemScripts.clear();
-	for (path in Paths.getFolderContent('data/scripts/modchartTimelineItems/', true, null)) {
-		if (Path.extension(path) == "hx") {
-			var file = CoolUtil.getFilename(path);
-			itemScripts.set(file, importScript("data/scripts/modchartTimelineItems/" + file + ".hx"));
-		}
-	}
+	Reflect.setField(Conductor, "curBeatFloat", Conductor.curDecBeat);
+	__pcLog("conductor shims done");
 
 	topMenu = [
 		{
@@ -240,18 +217,14 @@ function postCreate() {
 					keybind: [FlxKey.CONTROL, FlxKey.S],
 					onSelect: _save
 				},
-				/*{
+				{
 					label: "Save (Optimized)",
 					onSelect: _save_opt
-				},*/
-				null,
-				{
-					label: "Export Packaged Modchart",
-					onSelect: _export_package
 				},
 				null,
 				{
 					label: "Exit",
+					keybind: [FlxKey.ESCAPE],
 					onSelect: _exit
 				}
 			]
@@ -308,8 +281,8 @@ function postCreate() {
 			label: "Modchart",
 			childs: [
 				{
-					label: "Edit Timeline Items",
-					onSelect: _modchart_edititems
+					label: "Edit Shaders and Modifiers",
+					onSelect: _modchart_editshaders
 				}
 			]
 		},
@@ -352,7 +325,7 @@ function postCreate() {
 			]
 		},
 		{
-			label: "Playback",
+			label: "Playback >",
 			childs: [
 				{
 					label: "Play/Pause",
@@ -384,17 +357,14 @@ function postCreate() {
 					onSelect: _playback_forward
 				}
 			]
-		},
-		{
-			label: "Snap >",
-			childs: [
-				{
-					label: "wha",
-					onSelect: function() {}
-				}
-			]
 		}
 	];
+
+
+
+	__pcLog("topMenu done");
+	defaultValueList.clear();
+	currentValueList.clear();
 
 	camGame = FlxG.camera;
 
@@ -415,22 +385,13 @@ function postCreate() {
 	camEditorTop.bgColor = 0;
 	FlxG.cameras.add(camEditorTop);
 
-	topMenuSpr = new UITopMenu(topMenu);
-	topMenuSpr.scrollFactor.set(1,1);
-	topMenuSpr.cameras = [camEditorTop];
-	add(topMenuSpr);
-
-	quants.reverse();
-	for (quant in quants) {
-		var button = new CharterQuantButton(0, 0, quant);
-		button.cameras = [camEditorTop];
-		button.onClick = () -> {setquant(button.quant);};
-		quantButtons.push(button);
-		add(button);
-	}
-	quants.reverse();
-	
-	buildSnapsUI();
+	__pcLog("cameras done");
+	__pcLog("before UITopMenu");
+	var tmSpr = new UITopMenu(topMenu);
+	__pcLog("UITopMenu done");
+	tmSpr.scrollFactor.set(1,1);
+	tmSpr.cameras = [camEditorTop];
+	add(tmSpr);
 
 	camTimelineList = new FlxCamera(0, 720/2, 200, 720/2);
 	camTimelineList.bgColor = 0;
@@ -450,16 +411,50 @@ function postCreate() {
 	//add(bg);
 	//bg.cameras = [camGame];
 
-	if (PlayState.SONG.stage == null) PlayState.SONG.stage = "stage";
-	stage = new Stage(PlayState.SONG.stage);
-	if (stage.stageObjects != null) for (obj in stage.stageObjects) {
-		if (obj != null && obj.cameras != null) obj.cameras = [camGame];
-	}
-	if (stage.defaultZoom != null) defaultCamZoom = stage.defaultZoom;
+	// StageWeek1.hx와 같은 배경 구성 (고정 이미지 + 패럴랙스)
+	var bg = new FlxSprite(-600, -200).loadGraphic(Paths.image('stageback'));
+	bg.scrollFactor.set(0.9, 0.9);
+	bg.cameras = [camGame];
+	add(bg);
+
+	var stageFront = new FlxSprite(-650, 600).loadGraphic(Paths.image('stagefront'));
+	stageFront.scrollFactor.set(0.9, 0.9);
+	stageFront.setGraphicSize(Std.int(stageFront.width * 1.1));
+	stageFront.updateHitbox();
+	stageFront.cameras = [camGame];
+	add(stageFront);
+
+	var stageLight1 = new FlxSprite(-125, -100).loadGraphic(Paths.image('stage_light'));
+	stageLight1.scrollFactor.set(0.9, 0.9);
+	stageLight1.setGraphicSize(Std.int(stageLight1.width * 1.1));
+	stageLight1.updateHitbox();
+	stageLight1.cameras = [camGame];
+	add(stageLight1);
+
+	var stageLight2 = new FlxSprite(1225, -100).loadGraphic(Paths.image('stage_light'));
+	stageLight2.scrollFactor.set(0.9, 0.9);
+	stageLight2.setGraphicSize(Std.int(stageLight2.width * 1.1));
+	stageLight2.updateHitbox();
+	stageLight2.flipX = true;
+	stageLight2.cameras = [camGame];
+	add(stageLight2);
+
+	var stageCurtains = new FlxSprite(-500, -300).loadGraphic(Paths.image('stagecurtains'));
+	stageCurtains.scrollFactor.set(1.3, 1.3);
+	stageCurtains.setGraphicSize(Std.int(stageCurtains.width * 0.9));
+	stageCurtains.updateHitbox();
+	stageCurtains.cameras = [camGame];
+	add(stageCurtains);
+
+	stage = null;
+	defaultCamZoom = 1;
+	__pcLog("stage layers done");
 
 	FlxG.mouse.visible = true;
 
+	__pcLog("before createStrumlines");
 	createStrumlines();
+	__pcLog("createStrumlines done");
 
 	songPosInfo = new UIText(FlxG.width - 30 - 400, 35, 400, "00:00\nBeat: 0\nStep: 0\nMeasure: 0\nBPM: 0\nTime Signature: 4/4");
 	songPosInfo.alignment = "right";
@@ -471,24 +466,55 @@ function postCreate() {
 	timelineWindow.cameras = [camEditor];
 	add(timelineWindow);
 	
+	__pcLog("before scrollBar");
 	scrollBar = new UIScrollBarHorizontal();
 	scrollBar.newnew(250, timelineWindow.y+5, 1000, 0, 10, 1280-270, 20);
-	scrollBar.spr.cameras = [camEditor];
+	__pcLog("scrollBar done");
 	scrollBar.onChange = function(v) {
 		if (!FlxG.sound.music.playing)
 			Conductor.songPosition = Conductor.stepToMs(v) + Conductor.offset;
 	}
-	add(scrollBar.spr);
+	// NE adaptation: support both the stable UISprite subclass and the older
+	// wrapper-style class that exposes the sprite as `spr`.
+	var scrollBarTarget:Dynamic = scrollBar;
+	var scrollBarSpr = Reflect.field(scrollBar, "spr");
+	if (scrollBarSpr != null) {
+		scrollBarWrapper = true;
+		scrollBarSpr.cameras = [camEditor];
+		scrollBarTarget = scrollBarSpr;
+	} else
+		scrollBar.cameras = [camEditor];
+	add(scrollBarTarget);
 
+	__pcLog("before hoverBox");
 	hoverBox = new FlxSprite(-100,0);
 	hoverBox.makeGraphic(1,1);
-	hoverBox.setGraphicSize(ROW_SIZE_X,ROW_SIZE_Y);
+	hoverBox.setGraphicSize(ROW_SIZE,ROW_SIZE);
 	hoverBox.updateHitbox();
 	hoverBox.cameras = [camTimeline];
-	
+	add(hoverBox);
+
+
+	__pcLog("before loadSong");
 	loadSong();
-	loadEvents(false);
+	__pcLog("loadSong done");
+	loadEvents();
+	__pcLog("loadEvents done");
 	buildXMLFromEvents();
+
+	
+
+	for (shaderName in shaderList) {
+		for (name => val in defaultValueList) {
+			if (StringTools.startsWith(name, shaderName+".")) {
+				if (!timelineList.contains(name)) {
+					timelineList.push(name);
+				}
+			}
+		}
+	}
+
+
 
 	var valueBG = new FlxSprite(0,0);
 	valueBG.makeGraphic(1,1);
@@ -498,15 +524,36 @@ function postCreate() {
 	valueBG.cameras = [camTimelineValueList];
 	valueBG.scrollFactor.set();
 	add(valueBG);
+	
+	var i = 0;
+	for (name in timelineList) {
+		var text = new UIText(10, (ROW_SIZE*i),0, name, 15);
+		text.cameras = [camTimelineList];
+		add(text);
+		var line = new FlxSprite(0,(ROW_SIZE*(i+1)));
+		line.makeGraphic(1,1);
+		line.setGraphicSize(200,2);
+		line.updateHitbox();
+		line.cameras = [camTimelineList, camTimelineValueList];
+		line.alpha = 0.5;
+		add(line);
 
-	timelineUIBG.cameras = [camTimeline, camTimelineList, camTimelineValueList];
-	timelineUIBG.scrollFactor.set(0, 1);
-	add(timelineUIBG);
-	timelineUINameText.cameras = [camTimelineList];
-	add(timelineUINameText);
-	timelineUIValueText.cameras = [camTimelineValueList];
-	add(timelineUIValueText);
-	createTimelineUI();
+		var line2 = new FlxSprite(0,(ROW_SIZE*(i+1)));
+		line2.makeGraphic(1,1);
+		line2.setGraphicSize(1280,2);
+		line2.updateHitbox();
+		line2.cameras = [camTimeline];
+		line2.scrollFactor.set(0, 1);
+		line2.alpha = 0.5;
+		add(line2);
+
+		var valueText = new UIText(10, (ROW_SIZE*i),0, "-", 15);
+		valueText.cameras = [camTimelineValueList];
+		add(valueText);
+		timelineValueTextList.push(valueText);
+
+		i++;
+	}
 
 	var line = new FlxSprite(200-2,0);
 	line.makeGraphic(1,1);
@@ -541,13 +588,18 @@ function postCreate() {
 	add(beatSeparator);
 	add(sectionSeparator);
 
-	add(hoverBox);
+	eventGroup = new EventGroup();
+	eventGroup.active = eventGroup.visible = false;
+	add(eventGroup);
+	eventGroup.cameras = [camTimeline];
+	__pcLog("eventGroup done");
 
-	eventRenderer = new EventRenderer();
-	add(eventRenderer.spr);
-	eventRenderer.spr.cameras = [camTimeline];
-	eventRenderer.cameras = [camTimeline];
-	eventRenderer.spr.visible = true;
+	eventGroupContainer = new EventGroupContainer();
+	eventGroupContainer.eventGroup = eventGroup;
+	add(eventGroupContainer);
+
+	createEventObjects();
+
 
 	selectionBox = new UISliceSprite(0, 0, 2, 2, 'editors/ui/selection');
 	selectionBox.visible = false;
@@ -555,56 +607,17 @@ function postCreate() {
 	selectionBox.incorporeal = true;
 	selectionBox.cameras = [camTimeline];
 	add(selectionBox);
+	__pcLog("postCreate end");
 }
 
-function createTimelineUI() {
-	timelineUIBG.clear();
-	timelineUINameText.clear();
-	timelineUIValueText.clear();
-	timelineUIList = [];
-
-	for (i => name in timelineList) {
-		var bg = new FlxSprite(0,(ROW_SIZE_Y*i));
-		bg.makeGraphic(1,1);
-		bg.setGraphicSize(1280,ROW_SIZE_Y);
-		bg.updateHitbox();
-		bg.cameras = [camTimeline, camTimelineList, camTimelineValueList];
-		bg.scrollFactor.set(0, 1);
-		bg.color = i % 2 == 1 ? 0xFF272727 : 0xFF545454;
-		timelineUIBG.add(bg);
-
-		var text = new UIText(10, (ROW_SIZE_Y*i),0, name, 15);
-		text.cameras = [camTimelineList];
-		timelineUINameText.add(text);
-
-		var valueText = new UIText(10, (ROW_SIZE_Y*i),0, "-", 15);
-		valueText.cameras = [camTimelineValueList];
-		timelineUIValueText.add(valueText);
-
-		timelineUIList.push({
-			bg: bg,
-			nameText: text,
-			valueText: valueText
-		});
-	}
-
-	for (grp in timelineGroups) {
-		grp.bg = new FlxSprite(0, ROW_SIZE_Y * grp.startIndex);
-		grp.bg.makeGraphic(1,1);
-		grp.bg.setGraphicSize(1280, ROW_SIZE_Y * (grp.endIndex - grp.startIndex));
-		grp.bg.updateHitbox();
-		grp.bg.cameras = [camTimeline, camTimelineList, camTimelineValueList];
-		grp.bg.scrollFactor.set(0, 1);
-		grp.bg.color = grp.color;
-		grp.bg.alpha = 0.15;
-		timelineUIBG.add(grp.bg);
-	}
-}
 
 
 function createStrumlines() {
+	// Korean TODO: NE SONG 필드는 strumlines (소문자), 노트 스킨 경로/프리픽스도 다르다.
 	var songStrumlines = PlayState.SONG.strumlines;
-	if (songStrumlines != null) for(i=>strumLine in songStrumlines) {
+	if (songStrumlines == null) songStrumlines = Reflect.field(PlayState.SONG, "strumLines");
+	if (songStrumlines == null) return;
+	for(i=>strumLine in songStrumlines) {
 		if (strumLine == null) continue;
 
 
@@ -636,65 +649,62 @@ function createStrumlines() {
 	}
 }
 
+var __topMark = "";
+function __topLog(m) {
+	__topMark = m;
+	var f = sys.io.File.append("modchart_restore_debug.txt");
+	f.writeString("TOP " + m + "\n");
+	f.close();
+}
+__topLog("before update vars");
 var _fullscreen = false;
 var _timelineScrollY = 0;
 var __crochet:Float = 0;
 var __firstFrame:Bool = true;
-var curStepFloat:Float = 0;
-var curStep:Int = 0;
-var curBeat:Int = 0;
-var curMeasure:Int = 0;
 function update(elapsed) {
 
 	curStepFloat = Conductor.curDecStep;
 	curStep = Conductor.curStep;
 	curBeat = Conductor.curBeat;
 	curMeasure = Math.floor(Conductor.curDecBeat / 4);
-	// CodenameEngine 애드온(noteModchartManager)이 읽는 값 동기화
+	// noteModchartManager가 읽는 CNE 호환 값 동기화
 	Reflect.setField(Conductor, "curBeatFloat", Conductor.curDecBeat);
-
-	if (scrollBar != null) scrollBar.update(elapsed);
-
-	ROW_SIZE_X = CoolUtil.fpsLerp(ROW_SIZE_X, targetRowSizeX, 0.2);
-	ROW_SIZE_Y = CoolUtil.fpsLerp(ROW_SIZE_Y, targetRowSizeY, 0.2);
+	flushShaderValues();
+	if (scrollBarWrapper) scrollBar.update(elapsed);
 
 	if (FlxG.sound.music.playing || __firstFrame) {
-		conductorSprY = curStepFloat * ROW_SIZE_X;
+		conductorSprY = curStepFloat * ROW_SIZE;
 	} else {
-		conductorSprY = CoolUtil.fpsLerp(conductorSprY, curStepFloat * ROW_SIZE_X, __firstFrame ? 1 : 1/3);
+		conductorSprY = CoolUtil.fpsLerp(conductorSprY, curStepFloat * ROW_SIZE, __firstFrame ? 1 : 1/3);
 	}
-	eventRenderer.conductorPos = conductorSprY/ROW_SIZE_X;
+	eventGroup.conductorPos = conductorSprY/ROW_SIZE;
 
 	updateUI();
+
 	updateInputs();
 
 	__crochet = ((60 / Conductor.bpm) * 1000);
 	if (timelineWindow.hovered) {
-		if (FlxG.keys.pressed.CONTROL) {
-			if (FlxG.mouse.wheel != 0.0) {
-				targetRowSizeX += FlxG.mouse.wheel * 2;
-				if (targetRowSizeX < 4) targetRowSizeX = 4;
-				if (targetRowSizeX > 100) targetRowSizeX = 100;
-			}
-		} else {
-			_timelineScrollY += (FlxG.keys.pressed.SHIFT ? 8.0 : 1.0) * -FlxG.mouse.wheel * ROW_SIZE_Y;
-			_timelineScrollY = FlxMath.bound(_timelineScrollY, 0, Math.max(0, 30 + (ROW_SIZE_Y*timelineList.length) - 720/2.25));
-			camTimelineValueList.scroll.y = camTimeline.scroll.y = camTimelineList.scroll.y = CoolUtil.fpsLerp(camTimelineList.scroll.y, _timelineScrollY, 0.15);
-		}
+		_timelineScrollY += (FlxG.keys.pressed.SHIFT ? 8.0 : 1.0) * -FlxG.mouse.wheel * ROW_SIZE;
+		_timelineScrollY = FlxMath.bound(_timelineScrollY, 0, Math.max(0, 30 + (ROW_SIZE*timelineList.length) - 720/2.25));
+		camTimelineValueList.scroll.y = camTimeline.scroll.y = camTimelineList.scroll.y = CoolUtil.fpsLerp(camTimelineList.scroll.y, _timelineScrollY, 0.15);
 	} else {
 		if (!FlxG.sound.music.playing) {
 			Conductor.songPosition -= (__crochet*0.25 * (FlxG.keys.pressed.SHIFT ? 8.0 : 1.0) * FlxG.mouse.wheel) - Conductor.offset;
 		}
 	}
 
-	//trace(_timelineScrollY);
+	//if (stagePreviewMode) {
+		if (FlxG.mouse.pressedRight) {
+			camGame.scroll.x -= FlxG.mouse.deltaX;
+			camGame.scroll.y -= FlxG.mouse.deltaY;
+		}
+	//}
+
 
 	var songLength = FlxG.sound.music.length;
-	// 재생 중이면 음악 시간으로 songPosition 동기화 (PlayState와 동일한 방식)
-	// 우리 Conductor는 songPosition을 자동으로 진행시키지 않으므로 수동 동기화 필요
-	if (FlxG.sound.music.playing) {
-		Conductor.songPosition = FlxG.sound.music.time;
-	}
+	// NE Conductor는 songPosition을 자동 진행시키지 않으므로 음악 시간에서 수동 동기화
+	if (FlxG.sound.music.playing) Conductor.songPosition = FlxG.sound.music.time;
 	Conductor.songPosition = FlxMath.bound(Conductor.songPosition + Conductor.offset, 0, songLength);
 	if (Conductor.songPosition >= songLength - Conductor.offset) {
 		FlxG.sound.music.pause();
@@ -713,26 +723,24 @@ function update(elapsed) {
 	camHUD.zoom = CoolUtil.fpsLerp(camHUD.zoom, 1, 0.05);
 
 	updateEvents();
-
-	eventRenderer.events = events;
+	__firstFrame = false;
 }
 
-// CodenameEngine ScriptPack은 importScript로 추가한 자식 스크립트에도 call을 전달한다.
-// NightEngine의 FunkinScript.importScript는 자식을 분리하므로 여기서 직접 전달한다.
+// NE: importScript로 붙인 자식 스크립트의 콜백을 명시적으로 전달한다.
 function postUpdate(elapsed) {
-	for (name => script in itemScripts)
-		if (script != null) script.call("postUpdate", [elapsed]);
-}
-
-function postDraw(_) {
-	if (eventRenderer != null && eventRenderer.visible)
-		eventRenderer.draw();
+	if (modchartScript != null) {
+		modchartScript.call("postUpdate", [elapsed]);
+	}
 }
 
 function updateUI() {
 	camTimeline.scroll.x = conductorSprY;
-	sectionSeparator.spacing.x = ((ROW_SIZE_X/4) * 4 * 4) - 1;
-	beatSeparator.spacing.x = ((ROW_SIZE_X/2) * 4) - 1;
+	var beatsPerMeasure = Reflect.field(Conductor, "beatsPerMeasure");
+	if (beatsPerMeasure == null) beatsPerMeasure = 4;
+	var stepsPerBeat = Reflect.field(Conductor, "stepsPerBeat");
+	if (stepsPerBeat == null) stepsPerBeat = 4;
+	sectionSeparator.spacing.x = ((ROW_SIZE/4) * beatsPerMeasure * stepsPerBeat) - 1;
+	beatSeparator.spacing.x = ((ROW_SIZE/2) * stepsPerBeat) - 1;
 	
 	var lastCamScale = camGame.flashSprite.scaleX;
 	var camScale = _fullscreen ? 1.0 : 0.5;
@@ -752,29 +760,10 @@ function updateUI() {
 	camEditorTop.scroll.y = CoolUtil.fpsLerp(camEditorTop.scroll.y, _fullscreen ? 100 : 0, 0.15);
 	camTimelineValueList.y = camTimelineList.y = camTimeline.y = ((-camEditor.scroll.y) + 720/2) + 30 + 40;
 
-	scrollBar.size = (1280-250)/ROW_SIZE_X;
-	scrollBar.start = Conductor.curDecStep - (scrollBar.size / 2);
-
-	if (topMenuSpr.members[snapIndex] != null) {
-		var snapButton = topMenuSpr.members[snapIndex];
-		var lastButtonX = snapButton.x + snapButton.bWidth + 100;
-
-		var buttonI:Int = 0;
-		for (button in quantButtons) {
-			button.visible = ((button.quant == quant) ||
-				(button.quant == quants[FlxMath.wrap(quants.indexOf(quant)-1, 0, quants.length-1)]) ||
-				(button.quant == quants[FlxMath.wrap(quants.indexOf(quant)+1, 0, quants.length-1)]));
-			button.selectable = button.visible;
-			if (!button.visible) continue;
-
-			button.x = lastButtonX -= button.bWidth;
-			button.framesOffset = button.quant == quant ? 9 : 0;
-			button.alpha = button.quant == quant ? 1 : (button.hovered ? 0.4 : 0);
-		}
-		//snapButton.x = (lastButtonX -= snapButton.bWidth)-10;
-	}
-	
+	scrollBar.size = (1280-250)/ROW_SIZE;
+	scrollBar.start = curStepFloat - (scrollBar.size / 2);
 }
+__topLog("before drag vars");
 var dragStartPos = null;
 var isDragging = false;
 function updateInputs() {
@@ -782,11 +771,8 @@ function updateInputs() {
 	if(FlxG.keys.justPressed.ANY && currentFocus == null)
 		UIUtil.processShortcuts(topMenu);
 
-	eventRenderer.visible = !_fullscreen;
-	if (eventRenderer.spr != null) eventRenderer.spr.visible = eventRenderer.visible;
-	if (_fullscreen) return;
-
-	scrollBar.spr.active = !isDragging;
+	if (scrollBarWrapper) scrollBar.spr.active = !isDragging;
+	else scrollBar.active = !isDragging;
 	
 
 	//if (timelineWindow.hovered) {
@@ -795,24 +781,25 @@ function updateInputs() {
 			dragStartPos = FlxG.mouse.getWorldPosition(camTimeline);
 			isDragging = false;
 		} else if (FlxG.mouse.justReleased) {
+
 			if (isDragging) {
 				resetSelection();
-				for (e in events) {
-					if (!selectedEvents.contains(e)) {
-						var x = e.step * ROW_SIZE_X;
-						var y = e.timelineIndex * ROW_SIZE_Y;
-						if ((selectionBox.x + selectionBox.bWidth > x) && (selectionBox.x < x + 20) && 
-							(selectionBox.y + selectionBox.bHeight > y) && (selectionBox.y < y + 20)) {
-							selectEvent(e, false);
-						}
+				for(i in 0...eventGroup.members.length) {
+					var obj = eventGroup.members[i];
+					if (!selectedEvents.contains(obj) && 
+						(selectionBox.x + selectionBox.bWidth > obj.x) && (selectionBox.x < obj.x + obj.width) && 
+						(selectionBox.y + selectionBox.bHeight > obj.y) && (selectionBox.y < obj.y + obj.height)) {
+						selectEvent(obj, false);
 					}
 				}
 			}
+
+
 			dragStartPos = null;
 		}
 
-		hoverBox.x = quantStep(mousePos.x / ROW_SIZE_X) * ROW_SIZE_X;
-		hoverBox.y = Math.floor(mousePos.y / ROW_SIZE_Y) * ROW_SIZE_Y;
+		hoverBox.x = Math.floor(mousePos.x / ROW_SIZE) * ROW_SIZE;
+		hoverBox.y = Math.floor(mousePos.y / ROW_SIZE) * ROW_SIZE;
 
 		selectionBox.visible = false;
 
@@ -829,44 +816,27 @@ function updateInputs() {
 			selectionBox.bHeight = Std.int(Math.abs(mousePos.y - dragStartPos.y));
 		}
 
-		eventRenderer.sizeX = ROW_SIZE_X;
-		eventRenderer.sizeY = ROW_SIZE_Y;
-		eventRenderer._timelineScrollY = camTimeline.scroll.y;
-		/*
-		for(i in eventGroup.getVisibleStartIndex()...eventGroup.getVisibleEndIndex()) {
-			var obj = eventGroup.members[i];
-			obj.x = obj.event.step * ROW_SIZE_X;
-			obj.y = obj.timelineIndex * ROW_SIZE_Y;
-			obj.updateLength(ROW_SIZE_X);
-		}
-		*/
-
 
 		if (FlxG.mouse.justReleased && !isDragging && timelineWindow.hovered) {
-			var clickedEvent = null;
-			for(i in eventRenderer.getVisibleStartIndex()...eventRenderer.getVisibleEndIndex()) {
-				var e = events[i];
-				var x = e.step * ROW_SIZE_X;
-				var y = e.timelineIndex * ROW_SIZE_Y;
-				if ((mousePos.x >= x) && (mousePos.x < x + 20) && (mousePos.y >= y) && (mousePos.y < y + 20)) {
+			var clickedEvent:EventObject = null;
+			for(i in eventGroup.getVisibleStartIndex()...eventGroup.getVisibleEndIndex()) {
+				var obj = eventGroup.members[i];
+				if (obj.overlapsPoint(mousePos, true)) {
 					if (clickedEvent == null) {
-						clickedEvent = e;
+						
+						clickedEvent = obj;
 					}
 					break;
 				}
 			}
 
 			if (FlxG.keys.pressed.CONTROL) {
-				if (clickedEvent != null) {
+				if (clickedEvent != null)
 					selectEvent(clickedEvent, false);
-				}
+
 			} else {
 				if (clickedEvent == null) {
-					var step = quantStep((mousePos.x)/ROW_SIZE_X);
-					var timelineIndex = Math.floor(mousePos.y / ROW_SIZE_Y);
-					if (timelineIndex > -1 && timelineIndex < timelineList.length) {
-						addEvent(step, timelineItems[timelineIndex]);
-					}
+					addEvent(Math.floor((mousePos.x)/ROW_SIZE), timelineList[Math.floor(mousePos.y / ROW_SIZE)]);
 				} else {
 					editEvent(clickedEvent, false);
 				}
@@ -881,45 +851,98 @@ function updateInputs() {
 	
 }
 
-function quantStep(step:Float):Float {
-	var stepMulti:Float = 1/(quant/16);
-	return Math.floor(step/stepMulti) * stepMulti;
-}
-
-function quantStepRounded(step:Float, ?roundRatio:Float = 0.5):Float {
-	var stepMulti:Float = 1/(quant/16);
-	return ratioRound(step/stepMulti, roundRatio) * stepMulti;
-}
-
-function addEvent(step, item) {
+__topLog("before addEvent");
+function addEvent(step, name) {
+	if (name == null || name == "") return; // timelineList 범위 밖 클릭
 	updateEvents(step);
-	var e = callEventScriptFromItem(item, "createEventEditor", [item.name, step, item]);
+	var e = null;
+	switch(name) {
+		case "addCameraZoom":
+			e = {
+				"type": "addCameraZoom",
+				"step": step,
+				"value": 0.01,
+				"triggered": false
+			};
+		case "addHUDZoom":
+			e = {
+				"type": "addHUDZoom",
+				"step": step,
+				"value": 0.01,
+				"triggered": false
+			};
+		default:
+
+			if (noteModifiers.contains(name)) {
+				e = {
+					"type": "tweenModifierValue",
+					"step": step,
+					"name": name,
+					"value": 0,
+					"time": 4,
+					"ease": "cubeInOut",
+					"startValue": currentValueList.get(name),
+					"lastValue": 0
+				};
+			} else {
+				var data = name.split(".");
+
+				e = {
+					"type": "tweenShaderProperty",
+					"step": step,
+					"name": data[0],
+					"property": data[1],
+					"value": 0,
+					"time": 4,
+					"ease": "cubeInOut",
+					"startValue": currentValueList.get(name),
+					"lastValue": 0
+				};
+			}
+
+
+	}
 	if (e != null) {
+
 		SortedArrayUtil.addSorted(events, e, function(n){return n.step;});
+
+		var obj = new EventObject(e);
+		obj.x = e.step*ROW_SIZE;
+		obj.y = timelineList.indexOf(name)*ROW_SIZE;
+		obj.cameras = [camTimeline];
+		eventGroup.addSorted(obj); 
+		obj.updateEvent();
 		refreshEventTimings();
 
-		editEvent(e, true);
+		editEvent(obj, true);
 	}
 	resetSelection();
 }
 
-function editEvent(e, justPlaced:Bool) {
+__topLog("before editEvent");
+function editEvent(e:EventObject, justPlaced:Bool) {
 	CURRENT_EVENT = e;
-	EVENT_EDIT_EVENT_SCRIPT = eventScripts.get(e.type);
 	EVENT_EDIT_CALLBACK = function() {
+		e.updateEvent();
 		refreshEventTimings();
 	}
 	EVENT_EDIT_CANCEL_CALLBACK = function() {
 		if (justPlaced) {
-			events.remove(e);
+			events.remove(e.event);
+			e.event = null;
+			eventGroup.members.remove(e);
 			e = null;
+		} else {
+			e.updateEvent();
 		}
 		
 		refreshEventTimings();
 	}
 	EVENT_DELETE_CALLBACK = function() {
 		if (selectedEvents.contains(e)) selectedEvents.remove(e);
-		events.remove(e);
+		events.remove(e.event);
+		e.event = null;
+		eventGroup.members.remove(e);
 		e = null;
 		
 		refreshEventTimings();
@@ -928,12 +951,21 @@ function editEvent(e, justPlaced:Bool) {
 	FlxG.sound.music.pause();
 	vocals.pause();
 	UIUtil.openSubState(win);
+
+	//selectEvent(e, true);
 }
 
+__topLog("before loadSong def");
 function loadSong() {
+	// CNE Conductor.setupSong(SONG) -> NE mapBPMChanges + bpm
 	Conductor.mapBPMChanges(PlayState.SONG);
 	Conductor.bpm = PlayState.SONG.bpm;
+	scrollSpeed = PlayState.SONG.speed;
 
+	// Korean TODO: CNE의 updateFolderFromSong()은 NE에 직접 대응이 없다. 경로는 아래에서 명시적으로 처리한다.
+	//updateFolderFromSong(PlayState.SONG.meta.name);
+
+	// CNE CoolUtil.setMusic -> NE manual FlxSound load
 	var musicSound = new FlxSound();
 	musicSound.loadEmbedded(Paths.inst(PlayState.SONG.song, true, Difficulty.getString(null, false)));
 	if (FlxG.sound.music != null) FlxG.sound.music.stop();
@@ -949,112 +981,279 @@ function loadSong() {
 	scrollBar.length = Conductor.getStep(FlxG.sound.music.length);
 }
 
+__topLog("before loadDefaults def");
 function loadDefaults() {
-	for (name => script in itemScripts) {
-		script.call("setupDefaultsEditor", []);
+	var colorswapShader = new CustomShader("colorswap");
+	shaders["colorswap"] = colorswapShader;
+	shaderList.push("colorswap");
+	defaultValueList.set("colorswap.hue", 0);
+	if (colorswapShader != null && stage != null) {
+		var objs = stage.stageObjects;
+		if (objs != null) for (obj in objs) if (obj != null) obj.shader = colorswapShader;
 	}
+
+	timelineList.push("addCameraZoom");
+	timelineList.push("addHUDZoom");
 }
 
-function loadEvents(reload) {
 
-	if (!reload) {
-		var song = Paths.formatToSongPath(PlayState.SONG.song);
-		var diff = Difficulty.getString().toLowerCase();
-		var xmlPath = "data/songs/" + song + "/modchart.xml";
-		if (Paths.fileExists("data/songs/" + song + "/modchart-" + diff + ".xml", TEXT, false)) {
-			xmlPath = "data/songs/" + song + "/modchart-" + diff + ".xml";
-		}
-		if (!Paths.fileExists(xmlPath, TEXT, false)) {
-			xmlPath = "data/" + song + "/modchart.xml";
-			if (Paths.fileExists("data/" + song + "/modchart-" + diff + ".xml", TEXT, false)) {
-				xmlPath = "data/" + song + "/modchart-" + diff + ".xml";
-			}
-		}
-		if (!Paths.fileExists(xmlPath, TEXT, false)) return;
 
-		xml = Xml.parse(Paths.getTextFromFile(xmlPath)).firstElement();
-		loadDefaults();
-	} else {
-		//clear stuff for reload
-		timelineGroups = [];
-		timelineItems = [];
-		timelineList = [];
-		timelineIndexMap.clear();
-		for (name => script in itemScripts) {
-			script.call("reloadItems", []);
-		}
-		loadDefaults();
+__topLog("before loadEvents def");
+function loadEvents() {
+	loadDefaults();
+
+	var song = Paths.formatToSongPath(PlayState.SONG.song);
+	var diff = Difficulty.getString().toLowerCase();
+	var xmlPath = "data/songs/" + song + "/modchart.xml";
+	if (Paths.fileExists("data/songs/" + song + "/modchart-" + diff + ".xml", TEXT, false)) {
+		xmlPath = "data/songs/" + song + "/modchart-" + diff + ".xml";
 	}
+	if (!Paths.fileExists(xmlPath, TEXT, false)) {
+		xmlPath = "data/" + song + "/modchart.xml";
+		if (Paths.fileExists("data/" + song + "/modchart-" + diff + ".xml", TEXT, false)) {
+			xmlPath = "data/" + song + "/modchart-" + diff + ".xml";
+		}
+	}
+	if (!Paths.fileExists(xmlPath, TEXT, false)) return;
+
+	xml = Xml.parse(Paths.getTextFromFile(xmlPath)).firstElement();
+
+	if (xml.get("noteModchart") == "true") {
+		noteModchart = true;
+		modchartScript = importScript("data/scripts/modchartManager.hx");
+	}
+
 
 	for (list in xml.elementsNamed("Init")) {
-		for (name => script in itemScripts) {
-			script.call("setupItemsFromXMLEditor", [list]);
-		}
-	}
-	for (item in timelineItems) {
-		item.currentValue = item.defaultValue;
-	}
-	if (!reload) {
-		for (list in xml.elementsNamed("Events")) {
-			for (event in list.elementsNamed("Event")) {
+		for (event in list.elementsNamed("Event")) {
+			switch(event.get("type")) {
+				case "initShader":
+					var path = event.get("shader");
 
-				var eventType = event.get("type");
-				if (eventScripts.exists(eventType)) {
-					var e = eventScripts.get(eventType).call("eventFromXMLEditor", [event]);
-					var n = callEventScriptFromEvent(e, "getItemName", [e]);
-					if (timelineIndexMap.exists(n)) {
-						events.push(e);
-					} else {
-						trace("skipping event for \"" + n + "\"");
+					var s = new CustomShader(path);
+					shaders[event.get("name")] = s;
+					shaderList.push(event.get("name"));
+					
+					var txtPath = 'shaders/$path.txt';
+					if (Paths.fileExists(txtPath, TEXT, false)) {
+						var data = Paths.getTextFromFile(txtPath);
+						for (vari in data.split("\n")) {
+							var d = vari.split(" ");
+							if (d.length < 2) continue;
+
+							var n = event.get("name") + "." + d[0];
+							if (!defaultValueList.exists(n)) {
+								defaultValueList.set(n, Std.parseFloat(d[1]));
+							}
+							setShaderVal(s, d[0], Std.parseFloat(d[1]));
+
+							if (d[0] == 'iTime') {
+								iTimeShaders.push(s);
+								setShaderVal(s, "iTime", 0);
+							}
+							if (d[0] == "speed") {
+								iTimeWithSpeedShaders.push(s);
+							}
+						}
 					}
-				}
+				case "setCameraShader":
+
+					var s = shaders.get(event.get("name"));
+					var camName = event.get("camera");
+
+					var cam:FlxCamera = camGame;
+					if (camName == "hud" || camName == "camHUD") {
+						cam = camHUD;
+					} else if (camName == "other") {
+						cam = camOther;
+					}
+
+					if (s != null) {
+						cam.addShader(s);
+					}
+						
+
+				case "setShaderProperty":
+					var n = event.get("name") + "." + event.get("property");
+					//if (!defaultValueList.exists(n)) {
+						defaultValueList.set(n, Std.parseFloat(event.get("value")));
+					//}
+
+				case "initModifier":
+					var n = event.get("name");
+					var v = Std.parseFloat(event.get("value"));
+
+					defaultValueList.set(n, v);
+
+					if (!noteModifiers.contains(n)) noteModifiers.push(n);
+					if (!timelineList.contains(n)) timelineList.push(n);
+
+					if (modchartScript != null)
+						modchartScript.call("createModifier", [n, v, event.get("code"),
+							event.exists("strumLineID") ? Std.parseInt(event.get("strumLineID")) : -1,
+							event.exists("strumID") ? Std.parseInt(event.get("strumID")) : -1,
+							event.exists("defaultValue") ? Std.parseFloat(event.get("defaultValue")) : 0.0,
+							event.exists("autoDisable") ? event.get("autoDisable") == "true" : false
+						]);
 			}
 		}
 	}
-	for (name => script in itemScripts) {
-		script.call("postXMLLoad", [xml]);
+	for (name => val in defaultValueList) {
+		currentValueList.set(name, val);
 	}
+	for (list in xml.elementsNamed("Events")) {
+		for (event in list.elementsNamed("Event")) {
+			switch(event.get("type")) {
+				case "setShaderProperty":
+					var n = event.get("name") + "." + event.get("property");
+					if (!defaultValueList.exists(n)) {
+						defaultValueList.set(n, Std.parseFloat(event.get("value")));
+						currentValueList.set(n, Std.parseFloat(event.get("value")));
+					}
+					events.push({
+						"type": event.get("type"),
+						"step": Std.parseFloat(event.get("step")),
+						"name": event.get("name"),
+						"property": event.get("property"),
+						"value": Std.parseFloat(event.get("value")),
+						"lastValue": currentValueList.get(n)
+					});
 
+					currentValueList.set(n, Std.parseFloat(event.get("value")));
+
+				case "tweenShaderProperty":
+					var n = event.get("name") + "." + event.get("property");
+					if (!defaultValueList.exists(n)) {
+						defaultValueList.set(n, 0); //assume its 0???
+						currentValueList.set(n, 0);
+					}
+
+					
+					events.push({
+						"type": event.get("type"),
+						"step": Std.parseFloat(event.get("step")),
+						"name": event.get("name"),
+						"property": event.get("property"),
+						"value": Std.parseFloat(event.get("value")),
+						"time": Std.parseFloat(event.get("time")),
+						"ease": event.get("ease"),
+						"startValue": event.exists("startValue") ? Std.parseFloat(event.get("startValue")) : currentValueList.get(n),
+						"lastValue": currentValueList.get(n)
+					});
+
+					//DI = Downscroll Inverse
+					if (event.exists("DI_startValue")) {
+						events[events.length-1].DI_startValue = event.get("DI_startValue") == "true";
+					}
+					if (event.exists("DI_value")) {
+						events[events.length-1].DI_value = event.get("DI_value") == "true";
+					}
+
+					if (events[events.length-1].step <= -1) {
+						events[events.length-1].step = 0;
+					}
+
+					currentValueList.set(n, Std.parseFloat(event.get("value")));
+
+				case "addCameraZoom" | "addHUDZoom":
+					events.push({
+						"type": event.get("type"),
+						"step": Std.parseFloat(event.get("step")),
+						"value": Std.parseFloat(event.get("value")),
+						"triggered": false
+					});
+				
+
+				case "setModifierValue":
+					var n = event.get("name");
+					if (!defaultValueList.exists(n)) {
+						defaultValueList.set(n, Std.parseFloat(event.get("value")));
+						currentValueList.set(n, Std.parseFloat(event.get("value")));
+					}
+					events.push({
+						"type": event.get("type"),
+						"step": Std.parseFloat(event.get("step")),
+						"name": event.get("name"),
+						"value": Std.parseFloat(event.get("value")),
+						"lastValue": currentValueList.get(n)
+					});
+
+					currentValueList.set(n, Std.parseFloat(event.get("value")));
+
+				case "tweenModifierValue":
+					var n = event.get("name");
+					if (!defaultValueList.exists(n)) {
+						defaultValueList.set(n, 0); //assume its 0???
+						currentValueList.set(n, 0);
+					}
+
+					events.push({
+						"type": event.get("type"),
+						"step": Std.parseFloat(event.get("step")),
+						"name": event.get("name"),
+						"value": Std.parseFloat(event.get("value")),
+						"time": Std.parseFloat(event.get("time")),
+						"ease": event.get("ease"),
+						"startValue": event.exists("startValue") ? Std.parseFloat(event.get("startValue")) : currentValueList.get(n),
+						"lastValue": currentValueList.get(n)
+					});
+
+					if (events[events.length-1].step <= -1) {
+						events[events.length-1].step = 0;
+					}
+
+					currentValueList.set(n, Std.parseFloat(event.get("value")));
+			}
+		}
+	}
+	if (noteModchart && modchartScript != null) modchartScript.call("initModchart", []);
 	resetValuesToDefault();
 	refreshEventTimings();
-
-	if (reload) {
-		createTimelineUI();
-	}
 }
 
+__topLog("before resetValuesToDefault");
 function resetValuesToDefault() {
-	for (item in timelineItems) {
-		item.currentValue = item.defaultValue;
+	for (obj => value in defaultValueList) {
+		var data = obj.split(".");
+
+		var s = shaders.get(data[0]);
+		if (s != null) {
+			setShaderVal(s, data[1], value);
+		}
+	}
+	for (name => val in defaultValueList) {
+		currentValueList.set(name, val);
 	}
 }
 
-function refreshEventTimings() {
-	eventIndexList = [];
 
-	for (item in timelineItems) {
-		item.currentValue = item.defaultValue;
-		item.lastValue = Math.NEGATIVE_INFINITY;
-		eventIndexList.push(-1);
+
+__topLog("before refreshEventTimings");
+function refreshEventTimings() {
+	eventIndexMap.clear();
+
+	for (name => val in defaultValueList) {
+		currentValueList.set(name, val);
 	}
-	lastStep = Math.NEGATIVE_INFINITY;
 
 	for (i in 0...events.length) {
 		var e = events[i];
 		e.lastIndex = -1;
 		e.nextIndex = -1;
 		
-		var n = callEventScriptFromEvent(e, "getItemName", [e]);
-		var itemIndex = timelineIndexMap.get(n);
-		e.lastValue = timelineItems[itemIndex].currentValue;
-		e.timelineIndex = itemIndex;
-		if (e.time != null) e.easeIndex = shaderEaseList.indexOf(e.ease);
-		if (e.selected == null) e.selected = false;
+		var n = e.type;
+		switch(e.type) {
+			case "setShaderProperty" | "tweenShaderProperty":
+				n = e.name + "." + e.property;
+			case "setModifierValue" | "tweenModifierValue":
+				n = e.name;
+		}
+		e.lastValue = currentValueList.get(n);
 
-		if (eventIndexList[itemIndex] == -1) {
-			eventIndexList[itemIndex] = i;
+		if (!eventIndexMap.exists(n)) {
+			eventIndexMap.set(n, i);
 		} else {
-			var lastIndex = eventIndexList[itemIndex];
+			var lastIndex = eventIndexMap.get(n);
 
 			events[lastIndex].nextIndex = i;
 			e.lastIndex = lastIndex;
@@ -1062,150 +1261,141 @@ function refreshEventTimings() {
 			if (events[lastIndex].DI_value != null && events[lastIndex].DI_value)
 				e.lastValue = -e.lastValue;
 
-			eventIndexList[itemIndex] = i;
-		}
-	}
-
-	//force update current event indexes
-	var currentStep = curStepFloat;
-	if (!FlxG.sound.music.playing) {
-		currentStep = conductorSprY / ROW_SIZE_X;
-	}
-	for (itemIndex => index in eventIndexList) {
-		var i = index;
-		if (events[i] == null) continue;
-
-		if (events[i].nextIndex != -1) {
-			while(true) {
-				var nextIndex = events[i].nextIndex;
-				if (currentStep >= events[nextIndex].step) {
-					i = nextIndex;
-					if (events[i].nextIndex == -1) {
-						break;
-					}
-				} else {
-					break;
-				}
-			}
-		}
-		if (events[i].lastIndex != -1) {
-			while(true) {
-				var lastIndex = events[i].lastIndex;
-				if (currentStep < events[lastIndex].step + (events[lastIndex].time != null ? events[lastIndex].time : 0.0)) {
-					i = lastIndex;
-					if (events[i].lastIndex == -1) {
-						break;
-					}
-				} else {
-					break;
-				}
-			}
-		}
-		if (i != index) {
-			eventIndexList[itemIndex] = i;
+			eventIndexMap.set(n, i);
 		}
 	}
 }
-/*
+__topLog("before createEventObjects");
 function createEventObjects() {
 	for (i in 0...events.length) {
 		var e = events[i];
-		var n = callEventScriptFromEvent(e, "getItemName", [e]);
+		var n = e.type;
+		switch(e.type) {
+			case "setShaderProperty" | "tweenShaderProperty":
+				n = e.name + "." + e.property;
+			case "setModifierValue" | "tweenModifierValue":
+				n = e.name;
+		}
 
 		var obj = new EventObject(e);
-		obj.timelineIndex = timelineList.indexOf(n);
-		obj.x = e.step * ROW_SIZE_X;
-		obj.y = obj.timelineIndex * ROW_SIZE_Y;
+		if (i == 0) {
+			var f = sys.io.File.append("modchart_restore_debug.txt");
+			f.writeString("first EventObject cls=" + Type.getClassName(Type.getClass(obj)) + " ev=" + (obj.event == null ? "null" : "ok") + "\n");
+			f.close();
+		}
+		obj.x = e.step*ROW_SIZE;
+		obj.y = timelineList.indexOf(n)*ROW_SIZE;
 		obj.cameras = [camTimeline];
 		eventGroup.addSorted(obj);
 		obj.updateEvent();
 	}
 }
-*/
 
-var lastStep = Math.NEGATIVE_INFINITY;
 function updateEvents(?forceStep:Float = null) {
+
+	for (name => val in defaultValueList) {
+		currentValueList.set(name, val);
+	}
 
 	var currentStep = curStepFloat;
 	if (!FlxG.sound.music.playing) {
-		currentStep = conductorSprY / ROW_SIZE_X;
+		currentStep = conductorSprY / ROW_SIZE;
 	}
 	if (forceStep != null) currentStep = forceStep;
 
-	for (itemIndex => index in eventIndexList) {
+	for (name => index in eventIndexMap) {
 		var i = index;
-		if (events[i] == null) continue;
 
-		if (lastStep != currentStep) {
-
-			if (currentStep > lastStep) {
-				//check for next event
-				if (events[i].nextIndex != -1) {
-					while(true) {
-						var nextIndex = events[i].nextIndex;
-						if (currentStep >= events[nextIndex].step) {
-							i = nextIndex;
-							if (events[i].nextIndex == -1) {
-								break;
-							}
-						} else {
-							break;
-						}
-					}
-				}
+		//check for next event
+		while(true) {
+			if (events[i].nextIndex == -1) {
+				break;
+			}
+			var nextIndex = events[i].nextIndex;
+			if (currentStep >= events[nextIndex].step) {
+				i = nextIndex;
 			} else {
-				//check for last (for rewinding)
-				if (events[i].lastIndex != -1) {
-					while(true) {
-						var lastIndex = events[i].lastIndex;
-						if (currentStep < events[lastIndex].step + (events[lastIndex].time != null ? events[lastIndex].time : 0.0)) {
-							i = lastIndex;
-							if (events[i].lastIndex == -1) {
-								break;
-							}
-						} else {
-							break;
-						}
-					}
-				}
+				break;
 			}
 		}
 
-		if (i != index) {
-			eventIndexList[itemIndex] = i;
+		//check for last (for rewinding)
+		while(true) {
+			if (events[i].lastIndex == -1) {
+				break;
+			}
+			var lastIndex = events[i].lastIndex;
+			if (currentStep < events[lastIndex].step + (events[lastIndex].time != null ? events[lastIndex].time : 0.0)) {
+				i = lastIndex;
+			} else {
+				break;
+			}
 		}
+
+
+		if (i != index) {
+			eventIndexMap.set(name, i); //remember
+		}
+
+
 
 		var e = events[i];
 		if (currentStep >= e.step) {
-			var item = timelineItems[itemIndex];
-			callEventScriptFromItem(item, "updateEventEditor", [currentStep, e, item]);
+			switch(e.type) {
+				case "setShaderProperty" | "setModifierValue":
+					currentValueList.set(name, e.value);
+					
+				case "tweenShaderProperty" | "tweenModifierValue":
+
+
+					if (currentStep < e.step + e.time) {
+						if (!easeMap.exists(e.ease)) {
+							easeMap.set(e.ease, CoolUtil.flxeaseFromString(e.ease, ""));
+						}
+						var easeFunc:Float->Float = easeMap.get(e.ease);
+
+						var startVMult:Float = (e.DI_startValue != null && e.DI_startValue && downscroll) ? -1.0 : 1.0;
+						var vMult:Float = (e.DI_value != null && e.DI_value && downscroll) ? -1.0 : 1.0;
+		
+						var l = 0 + (currentStep - e.step) * ((1 - 0) / ((e.step+e.time) - e.step));
+						var newValue = FlxMath.lerp(e.startValue*startVMult, e.value*vMult, easeFunc(l));
+		
+						currentValueList.set(name, newValue);
+					} else {
+						var vMult:Float = (e.DI_value != null && e.DI_value && downscroll) ? -1.0 : 1.0;
+						currentValueList.set(name, e.value*vMult);
+					}
+
+				case "addCameraZoom":
+					if (!e.triggered && Math.floor(currentStep) == Math.floor(e.step)) {
+						camGame.zoom += e.value;
+						e.triggered = true;
+						
+					}
+					if (Math.floor(currentStep) != Math.floor(e.step)) {
+						e.triggered = false; //reset once the step has changed
+					}
+				case "addHUDZoom":
+					if (!e.triggered && Math.floor(currentStep) == Math.floor(e.step)) {
+						camHUD.zoom += e.value;
+						e.triggered = true;
+						
+					}
+					if (Math.floor(currentStep) != Math.floor(e.step)) {
+						e.triggered = false; //reset once the step has changed
+					}
+			}
 		} else {
-			timelineItems[itemIndex].currentValue = e.lastValue;
+			currentValueList.set(name, e.lastValue);
 		}
 	}
 
-	for (i => item in timelineItems) {
-		if (item.currentValue != item.lastValue) {
-			item.lastValue = item.currentValue;
-			callItemScriptFromItem(item, "updateItem", [item, i]);
-		}
-	}
-
-	lastStep = currentStep;
-
-	//TODO: reimplement iTime + speed
-	/*
 	for (obj => value in currentValueList) {
 		if (noteModifiers.contains(obj)) {
 
-			var mod = null;
-			for (m in modifiers)
-				if (m[MOD_NAME] == obj)
-					mod = m;
-
-			if (mod != null) {
-				mod[MOD_VALUE] = value;
-			}
+			// Korean TODO: modifier 값은 noteModchartManager(자식 스크립트)의 modifiers 배열에 반영된다.
+			// NE에서는 자식 변수를 직접 순회할 수 없어 스크립트 콜백으로 전달한다.
+			if (modchartScript != null) modchartScript.call("setModifierValueFromEditor", [obj, value]);
 
 			var text = timelineValueTextList[timelineList.indexOf(obj)];
 			if (text != null) {
@@ -1216,7 +1406,7 @@ function updateEvents(?forceStep:Float = null) {
 
 			var s = shaders.get(data[0]);
 			if (s != null && data[1] != "iTime") {
-				s.hset(data[1], value);
+				setShaderVal(s, data[1], value);
 			}
 	
 			var text = timelineValueTextList[timelineList.indexOf(obj)];
@@ -1229,28 +1419,63 @@ function updateEvents(?forceStep:Float = null) {
 	for (shader in iTimeShaders) {
 		if (iTimeWithSpeedShaders.contains(shader)) {
 			if (FlxG.sound.music.playing)
-				shader.iTime += FlxG.elapsed * shader.speed;
+				setShaderVal(shader, "iTime", shaderNum(shader, "iTime") + FlxG.elapsed * shaderNum(shader, "speed"));
 		} else {
-			shader.iTime = Conductor.songPosition*0.001;
+			setShaderVal(shader, "iTime", Conductor.songPosition*0.001);
 		}
 	}
-	*/
 }
 
 
-function buildXMLFromEvents(?newInitEvents = null, ?packaged = false) {
-	if (packaged == null) packaged = false;
+__topLog("before buildXMLFromEvents");
+function buildXMLFromEvents() {
 	var newXml = Xml.createElement("Modchart");
-	var initEvents = newInitEvents == null ? Xml.createElement("Init") : newInitEvents;
-	var xmlEvents = Xml.createElement("Events");
+	var initEvents = Xml.createElement("Init");
+	var shaderEvents = Xml.createElement("Events");
 	
-	//copy init events
-	if (xml != null && newInitEvents == null) {
+	//copy init events (stable: <Init> is preserved verbatim)
+	if (xml != null) {
 		for (list in xml.elementsNamed("Init")) {
-			for (name => script in itemScripts) {
-				script.call("copyXMLItems", [list, initEvents, packaged]);
+			for (e in list.elementsNamed("Event")) {
+				var event = Xml.createElement("Event");
+				for (att in e.attributes()) {
+					event.set(att, e.get(att));
+				}
+				initEvents.addChild(event);
 			}
 		}
+	}
+	if (xml.exists("noteModchart")) newXml.set("noteModchart", xml.get("noteModchart"));
+
+
+	//clear up any sets on the same step as a tween to remove stacked events
+	var eventsToRemove = [];
+	var eventsMap = ["" => -1];
+	eventsMap.clear();
+	for (i in 0...events.length) {
+		var e = events[i];
+		var n = e.type;
+		switch(e.type) {
+			case "setShaderProperty" | "tweenShaderProperty":
+				n = e.name + "." + e.property;
+			case "setModifierValue" | "tweenModifierValue":
+				n = e.name;
+		}
+
+		if (e.type == "setShaderProperty") {
+			eventsMap.set(n, i);
+		} else if (e.type == "tweenShaderProperty") {
+			if (eventsMap.exists(n)) {
+				var lastEvent = events[eventsMap.get(n)];
+				if (lastEvent.type == "setShaderProperty" && lastEvent.value == e.startValue && lastEvent.step == e.step) {
+					eventsToRemove.push(lastEvent);
+				}
+			}
+			eventsMap.set(n, i);
+		}
+	}
+	for (e in eventsToRemove) {
+		events.remove(e);
 	}
 
 	for (i in 0...events.length) {
@@ -1259,62 +1484,79 @@ function buildXMLFromEvents(?newInitEvents = null, ?packaged = false) {
 		node.set("type", e.type);
 		node.set("step", e.step);
 
-		callEventScriptFromEvent(e, "eventToXMLEditor", [node, e]);
+		switch(e.type) {
+			case "initShader":
+				node.set("name", e.name);
+				node.set("shader", e.shader);
+			case "setCameraShader":
+				node.set("name", e.name);
+				node.set("camera", e.camera);
+			case "setShaderProperty":
+				node.set("name", e.name);
+				node.set("property", e.property);
+				node.set("value", e.value);
+			case "tweenShaderProperty":
+				node.set("name", e.name);
+				node.set("property", e.property);
+				node.set("value", e.value);
+				node.set("time", e.time);
+				node.set("ease", e.ease);
+				node.set("startValue", e.startValue);
+				
+				if (e.DI_startValue != null && e.DI_startValue) {
+					node.set("DI_startValue", e.DI_startValue);
+				}
+				if (e.DI_value != null && e.DI_value) {
+					node.set("DI_value", e.DI_value);
+				}
+			case "addCameraZoom" | "addHUDZoom":
+				node.set("value", e.value);
 
-		xmlEvents.addChild(node);
+			case "setModifierValue":
+				node.set("name", e.name);
+				node.set("value", e.value);
+			case "tweenModifierValue":
+				node.set("name", e.name);
+				node.set("value", e.value);
+				node.set("time", e.time);
+				node.set("ease", e.ease);
+				node.set("startValue", e.startValue);
+		}
+
+		shaderEvents.addChild(node);
 	}
 
+
 	newXml.addChild(initEvents);
-    newXml.addChild(xmlEvents);
+	newXml.addChild(shaderEvents);
+	//trace(Printer.print(newXml, true));
+
+	//File.saveContent("modchart.xml", Printer.print(xml, true));
+
 	refreshEventTimings();
+
 	return newXml;
 }
 
 
 
-function _modchartFSPath(fileName:String):String {
-	var song = Paths.formatToSongPath(PlayState.SONG.song);
-	var rel = 'data/songs/' + song + '/' + fileName;
-	if (Mods.currentModDirectory != null && Mods.currentModDirectory.length > 0)
-		return Paths.mods(Mods.currentModDirectory + '/' + rel);
-	return Paths.getSharedPath(rel);
-}
-
-function _modchartSaveFile(pretty:Bool) {
-	xml = buildXMLFromEvents();
-	var song = Paths.formatToSongPath(PlayState.SONG.song);
-	var diff = Difficulty.getString().toLowerCase();
-	var fileName = "modchart.xml";
-	if (Paths.fileExists("data/songs/" + song + "/modchart-" + diff + ".xml", TEXT, false)) {
-		fileName = "modchart-" + diff + ".xml";
-	}
-	CoolUtil.safeSaveFile(_modchartFSPath(fileName), Printer.print(xml, pretty));
-}
-
 function _save() {
-	_modchartSaveFile(true);
+	xml = buildXMLFromEvents();
+	CoolUtil.safeSaveFile(_modchartFSPath(_modchartFileName()), Printer.print(xml, true));
 }
 function _save_opt() {
-	_modchartSaveFile(false);
-}
-function _export_package() {
-	var packagedXML = buildXMLFromEvents(null, true);
-	CoolUtil.safeSaveFile("testpackage.xml", Printer.print(packagedXML, true));
+	xml = buildXMLFromEvents();
+	CoolUtil.safeSaveFile(_modchartFSPath(_modchartFileName()), Printer.print(xml, false));
 }
 function _exit() {
-	var state = new EditorTreeMenu();
-	state.scriptName = "ModchartEditorSongSelectState";
-	FlxG.switchState(state);
+	// FreeplayState 직접 복귀는 NE에서 크래시가 나므로 EditorTreeMenu 선택 화면으로 돌아간다.
+	var s = new EditorTreeMenu();
+	s.scriptName = "ModchartEditorSelection";
+	Mods.currentModDirectory = "_ModchartEditor";
+	FlxG.switchState(s);
 }
-function _modchart_edititems() {
+function _modchart_editshaders() {
 	CURRENT_XML = xml;
-	ITEM_EDIT_LOADED_SCRIPTS = itemScripts;
-	ITEM_EDIT_SAVE_CALLBACK = function() {
-		xml = buildXMLFromEvents(ITEM_EDIT_SAVED_INIT_EVENTS);
-		xml = buildXMLFromEvents(); //do twice just in case
-
-		loadEvents(true);
-	}
 	var win = new UISubstateWindow(true, 'ModchartEditDataSubstate');
 	FlxG.sound.music.pause();
 	vocals.pause();
@@ -1323,18 +1565,11 @@ function _modchart_edititems() {
 
 function _view_fullscreen() {
 	_fullscreen = !_fullscreen;
-	for (name => script in itemScripts) {
-		script.call("onFullscreen", [_fullscreen]);
-	}
 }
 function _view_downscroll() {
 	downscroll = !downscroll;
 	camHUD.downscroll = downscroll;
 	refreshEventTimings();
-
-	for (name => script in itemScripts) {
-		script.call("onFlipScroll", [downscroll]);
-	}
 }
 
 function _song_start(_) {
@@ -1375,34 +1610,95 @@ function _playback_play() {
 		vocals.pause();
 		//for (strumLine in strumLines.members) strumLine.vocals.pause();
 	} else {
+		// NE FlxSound: play(reset, startTime) instead of play()+time assignment
 		FlxG.sound.music.play(true, Conductor.songPosition + Conductor.offset);
 		vocals.play(true, FlxG.sound.music.time);
-		//vocals.time = FlxG.sound.music.time = Conductor.songPosition + Conductor.offset * 2;
-		//for (strumLine in strumLines.members) {
-		//	strumLine.vocals.play();
-		//	strumLine.vocals.time = vocals.time;
-		//}
 	}
 }
 function _playback_back(_) {
 	if (FlxG.sound.music.playing) return;
-	Conductor.songPosition -= (4 * __crochet);
+	var beatsPerMeasure = Reflect.field(Conductor, "beatsPerMeasure");
+	if (beatsPerMeasure == null) beatsPerMeasure = 4;
+	Conductor.songPosition -= (beatsPerMeasure * __crochet);
 }
 function _playback_forward(_) {
 	if (FlxG.sound.music.playing) return;
-	Conductor.songPosition += (4 * __crochet);
+	var beatsPerMeasure = Reflect.field(Conductor, "beatsPerMeasure");
+	if (beatsPerMeasure == null) beatsPerMeasure = 4;
+	Conductor.songPosition += (beatsPerMeasure * __crochet);
 }
 
-function selectEvent(e, reset:Bool) {
+
+
+function copyEvent(e) {
+	var newEvent = null;
+	switch(e.type) {
+		case "addCameraZoom" | "addHUDZoom":
+			newEvent = {
+				"type": e.type,
+				"step": e.step,
+				"value": e.value,
+				"triggered": false
+			};
+		case "setShaderProperty":
+			newEvent = {
+				"type": e.type,
+				"step": e.step,
+				"name": e.name,
+				"property": e.property,
+				"value": e.value,
+				"lastValue": e.lastValue
+			};
+		case "tweenShaderProperty":
+			newEvent = {
+				"type": e.type,
+				"step": e.step,
+				"name": e.name,
+				"property": e.property,
+				"value": e.value,
+				"time": e.time,
+				"ease": e.ease,
+				"startValue": e.startValue,
+				"lastValue": e.lastValue,
+				"DI_value": e.DI_value,
+				"DI_startValue": e.DI_startValue
+			};
+		case "setModifierValue":
+			newEvent = {
+				"type": e.type,
+				"step": e.step,
+				"name": e.name,
+				"value": e.value,
+				"lastValue": e.lastValue
+			};
+		case "tweenModifierValue":
+			newEvent = {
+				"type": e.type,
+				"step": e.step,
+				"name": e.name,
+				"value": e.value,
+				"time": e.time,
+				"ease": e.ease,
+				"startValue": e.startValue,
+				"lastValue": e.lastValue
+			};
+	}
+	return newEvent;
+}
+
+function selectEvent(e:EventObject, reset:Bool) {
 	if (reset) {
 		resetSelection();
 	}
-	SortedArrayUtil.addSorted(selectedEvents, e, function(n){return n.step;});
+	// NE: EventObject는 step 필드가 없고 event.step을 가진다 (안정판의 n.step은 무효).
+	SortedArrayUtil.addSorted(selectedEvents, e, function(n){return n.event.step;});
 	e.selected = true;
+	e.updateEvent();
 }
 function resetSelection() {
 	for (event in selectedEvents) {
 		event.selected = false;
+		event.updateEvent();
 	}
 	selectedEvents = [];
 }
@@ -1417,7 +1713,7 @@ function _edit_redo() {
 function _edit_copy() {
 	clipboard = [];
 	for (event in selectedEvents) {
-		clipboard.push(callEventScriptFromEvent(event, "copyEventEditor", [event]));
+		clipboard.push(copyEvent(event.event));
 	}
 	clipboard.sort(function(a, b) {
 		if(a.step < b.step) return -1;
@@ -1428,16 +1724,27 @@ function _edit_copy() {
 function _edit_paste() {
 	resetSelection();
 	if (clipboard.length > 0) {
-		var diff = curStep - clipboard[0].step; //TODO: maybe switch to use mouse pos instead?
-
-		//trace(clipboard[0].step);
-		//trace(diff);
+		var diff = curStep - clipboard[0].step;
 
 		for (event in clipboard) {
-			var e = callEventScriptFromEvent(event, "copyEventEditor", [event]);
+			var e = copyEvent(event);
+			var n = e.type;
+			switch(e.type) {
+				case "setShaderProperty" | "tweenShaderProperty":
+					n = e.name + "." + e.property;
+				case "setModifierValue" | "tweenModifierValue":
+					n = e.name;
+			}
+
 			e.step += diff;
+
 			SortedArrayUtil.addSorted(events, e, function(n){return n.step;});
-			selectEvent(e, false);
+			var obj = new EventObject(e);
+			obj.x = e.step*ROW_SIZE;
+			obj.y = timelineList.indexOf(n)*ROW_SIZE;
+			obj.cameras = [camTimeline];
+			eventGroup.addSorted(obj); 
+			selectEvent(obj, false);
 		}
 
 		refreshEventTimings();
@@ -1449,22 +1756,28 @@ function _edit_cut() {
 }
 function _edit_delete() {
 	for (e in selectedEvents) {
-		events.remove(e);
+		events.remove(e.event);
+		e.event = null;
+		eventGroup.members.remove(e);
 	}
 	selectedEvents = [];
 	refreshEventTimings();
 }
 function _edit_shiftleft() {
 	for (event in selectedEvents) {
-		event.step -= 1;
-		if (event.step < 0) event.step = 0;
+		event.event.step -= 1;
+		if (event.event.step < 0) event.event.step = 0;
+		event.x = event.event.step*ROW_SIZE;
+		event.updateEvent();
 	}
 	sortAllEvents();
 	refreshEventTimings();
 }
 function _edit_shiftright() {
 	for (event in selectedEvents) {
-		event.step += 1;
+		event.event.step += 1;
+		event.x = event.event.step*ROW_SIZE;
+		event.updateEvent();
 	}
 	sortAllEvents();
 	refreshEventTimings();
@@ -1476,45 +1789,10 @@ function sortAllEvents() {
 		else if(a.step > b.step) return 1;
 		else return 0;
 	});
+	eventGroup.members.sort(function(a, b) {
+		if(a.event.step < b.event.step) return -1;
+		else if(a.event.step > b.event.step) return 1;
+		else return 0;
+	});
 }
-
-
-inline function _snap_increasesnap(_) changequant(1);
-inline function _snap_decreasesnap(_) changequant(-1);
-inline function _snap_resetsnap(_) setquant(16);
-
-inline function changequant(change:Int) {quant = quants[FlxMath.wrap(quants.indexOf(quant) + change, 0, quants.length-1)]; buildSnapsUI();};
-inline function setquant(newquant:Int) {quant = newquant; buildSnapsUI();}
-
-function buildSnapsUI() {
-	var snapsTopButton = topMenuSpr.members[snapIndex];
-	var newChilds:Array<UIContextMenuOption> = [
-		{
-			label: "↑ Grid Snap",
-			keybind: [FlxKey.X],
-			onSelect: _snap_increasesnap
-		},
-		{
-			label: "Reset Grid Snap",
-			onSelect: _snap_resetsnap
-		},
-		{
-			label: "↓ Grid Snap",
-			keybind: [FlxKey.Z],
-			onSelect: _snap_decreasesnap
-		},
-		null
-	];
-
-	for (_quant in quants)
-		newChilds.push({
-			label: _quant + 'x Grid Snap',
-			onSelect: (_) -> {setquant(_quant); buildSnapsUI();},
-			icon: _quant == quant ? 1 : 0
-		});
-
-	topMenu[snapIndex].childs = newChilds;
-
-	if (snapsTopButton != null) snapsTopButton.contextMenu = newChilds;
-	return newChilds;
-}
+__topLog("script end");

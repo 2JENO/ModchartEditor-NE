@@ -7,26 +7,21 @@ import funkin.ui.debug.editors.EditorTreeMenu;
 import funkin.ui.debug.editors.EditorTreeMenu.EditorTreeMenuScreen;
 
 function postCreate() {
-	// Guard against the script being attached more than once.
+	// EditorTreeMenu가 스크립트를 두 번 붙이는 경우를 방지
 	if (tree.length != 0) {
 		bgType = 'charter';
 		return;
 	}
 
-	var screen = new EditorTreeMenuScreen('Modchart Events Editor', 'Select a song to edit', 'modchartEditorSelection.');
+	var screen = new EditorTreeMenuScreen('Modchart Editor', 'Select a song to edit', 'modchartEditorSelection.');
 	addMenu(screen);
 
 	bgType = 'charter';
-	// Items are added by refreshFirstMenuContent(), which EditorTreeMenu
-	// calls from createPost() once the state is fully created.
 }
 
-// Called by EditorTreeMenu when the mod directory is switched,
-// and once from createPost() for the initial population.
 function refreshFirstMenuContent(menu) {
-	for (item in EditorTreeMenu.getSongDirsWithMod()) {
+	for (item in EditorTreeMenu.getSongDirsWithMod())
 		menu.add(makeSongOption(item.song, item.fullPath, menu));
-	}
 }
 
 function makeSongOption(song:String, songPath:String, parentScreen) {
@@ -41,28 +36,26 @@ function makeSongOption(song:String, songPath:String, parentScreen) {
 
 function makeChartOption(d:String, name:String, songPath:String, parentScreen) {
 	return new TextOption(d, parentScreen.getID('acceptDifficulty'), "", function() {
-		// Set the difficulty list to match this song's actual difficulties
 		var songDiffs = EditorTreeMenu.getSongDifficulties(name);
 		Difficulty.copyFrom(songDiffs);
 
 		var diffIndex:Int = EditorTreeMenu.getDifficultyIndex(d);
 		PlayState.storyDifficulty = diffIndex;
 
-		// Load directly from the exact path we found
-		if (songPath.length > 0) {
+		if (songPath.length > 0)
 			PlayState.SONG = Song.loadFromPath(songPath, name, d);
-		} else {
-			// Fallback to mod directory switching
+		else {
 			var modDir = EditorTreeMenu.getModDirectoryForSong(name);
 			#if MODS_ALLOWED
-			if (modDir != null && modDir.length > 0) {
-				Mods.currentModDirectory = modDir;
-			}
+			if (modDir != null && modDir.length > 0) Mods.currentModDirectory = modDir;
 			#end
-
-			var diffSuffix = Difficulty.getFilePath(diffIndex);
-			PlayState.SONG = Song.loadFromJson(name + diffSuffix, name);
+			PlayState.SONG = Song.loadFromJson(name + Difficulty.getFilePath(diffIndex), name);
 		}
+
+		// state 스크립트 로딩 중에는 우리 모드가 현재 모드여야 한다.
+		// ModchartEditor.postCreate()에서 원래 값으로 복구한다.
+		setVar("MODCHART_ORIG_MOD", Mods.currentModDirectory);
+		Mods.currentModDirectory = "_ModchartEditor";
 
 		var s = new UIState();
 		s.scriptName = "ModchartEditor";
