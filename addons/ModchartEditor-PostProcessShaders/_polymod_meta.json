@@ -1,0 +1,13 @@
+{
+  "mod_id": "ModchartEditor-PostProcessShaders",
+  "title": "Modchart Editor - Post Process Shaders",
+  "author": "CodenameEngine",
+  "description": "Post process shader items and tween events for the modchart editor.",
+  "type": "Mod",
+  "api_version": "0.1.0",
+  "mod_version": "1.0.0",
+  "config": {
+    "restart": false,
+    "runsGlobally": true
+  }
+}
