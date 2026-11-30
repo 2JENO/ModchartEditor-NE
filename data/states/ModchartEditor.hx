@@ -233,7 +233,7 @@ function __postCreateImpl() {
 		{
 			label: "Edit",
 			childs: [
-				/*{
+				{
 					label: "Undo",
 					keybind: [FlxKey.CONTROL, FlxKey.Z],
 					onSelect: _edit_undo
@@ -243,7 +243,7 @@ function __postCreateImpl() {
 					keybinds: [[FlxKey.CONTROL, FlxKey.Y], [FlxKey.CONTROL, FlxKey.SHIFT, FlxKey.Z]],
 					onSelect: _edit_redo
 				},
-				null,*/
+				null,
 				{
 					label: "Copy",
 					keybind: [FlxKey.CONTROL, FlxKey.C],
