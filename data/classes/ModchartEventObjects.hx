@@ -84,6 +84,8 @@ class EventGroup extends MusicBeatGroup {
 		return e;
 	}
 
+	var enableDebug:Bool = false;
+
 	public var conductorPos:Float = 0;
 	public static var __eventErrLogged:Bool = false;
 	public function _update(elapsed:Float):Void {
@@ -96,6 +98,7 @@ class EventGroup extends MusicBeatGroup {
 			try {
 				sprite.update(elapsed);
 			} catch (e:Dynamic) {
+				if (!enableDebug) return;
 				if (!__eventErrLogged) {
 					__eventErrLogged = true;
 					var f = sys.io.File.append("modchart_restore_debug.txt");
