@@ -6,7 +6,7 @@
 
 import funkin.ui.components.codename.UISliceSprite;
 import funkin.play.components.HudCamera;
-import funkin.states.FreeplayState;
+import funkin.ui.freeplay.FreeplayState;
 import funkin.ui.components.codename.UIText;
 import funkin.ui.components.codename.UINumericStepper;
 import funkin.ui.components.codename.UIDropDown;
@@ -37,7 +37,7 @@ import funkin.graphics.shaders.CustomShader;
 import ModchartEventObjects;
 import UIScrollBarHorizontal;
 
-
+var enableDebug:Bool = false;
 public static var CURRENT_EVENT:EventObject = null; //event used by edit substate
 public static var EVENT_EDIT_CALLBACK:Void->Void = null;
 public static var EVENT_EDIT_CANCEL_CALLBACK:Void->Void = null;
@@ -181,6 +181,7 @@ function _modchartFSPath(fileName:String):String {
 
 var __pcStep = "start";
 function __pcLog(step) {
+	if (!enableDebug) return;
 	__pcStep = step;
 	var f = sys.io.File.append("modchart_restore_debug.txt");
 	f.writeString(step + "\n");
@@ -651,6 +652,7 @@ function createStrumlines() {
 
 var __topMark = "";
 function __topLog(m) {
+	if (!enableDebug) return;
 	__topMark = m;
 	var f = sys.io.File.append("modchart_restore_debug.txt");
 	f.writeString("TOP " + m + "\n");
