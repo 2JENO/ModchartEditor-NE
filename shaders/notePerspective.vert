@@ -16,6 +16,7 @@ uniform mat4 viewMatrix;
 
 uniform float screenX;
 uniform float screenY;
+uniform float screenAngle;
 
 uniform float songPosition;
 uniform float curBeat;
@@ -102,11 +103,15 @@ void main(void)
 
 	vec4 pos = openfl_Position;
 
+	float camAngle = -screenAngle * rad;
+	mat2 camRot = mat2(cos(camAngle), sin(camAngle), -sin(camAngle), cos(camAngle));
+	vec2 screenPos = vec2(screenX, screenY);
+
 	//scaling and rotation for regular notes
 	if (!isSustainNote)
 	{
-		pos.x -= screenX;
-		pos.y -= screenY;
+		pos.x -= screenPos.x;
+		pos.y -= screenPos.y;
 
 		//rotate and scale
 		vec4 p = vec4(pos.x * scaleX, pos.y * scaleY, 0.0, 1.0);
@@ -117,14 +122,14 @@ void main(void)
 		pos.y = p.y;
 		z += p.z;
 
-		pos.x += screenX;
-		pos.y += screenY;
+		pos.x += screenPos.x;
+		pos.y += screenPos.y;
 	}
 	else //scaling and rotation for sustains 
 	{
 		
-		pos.x -= screenX;
-		pos.y -= screenY;
+		pos.x -= screenPos.x;
+		pos.y -= screenPos.y;
 
 		//rotate and scale
 		vec4 p = vec4(pos.x * scaleX, pos.y, 0.0, 1.0);
@@ -136,19 +141,21 @@ void main(void)
 		pos.y = p.y;
 		z += p.z;
 
-		pos.x += screenX;
-		pos.y += screenY;
+		pos.x += screenPos.x;
+		pos.y += screenPos.y;
 	}
 
+	vec2 rotatedPos = vec2(x, y);
+	if (!downscroll)
+		rotatedPos.y = -rotatedPos.y;
+
+	rotatedPos = rotatedPos * camRot;
 	
- 	pos.x += x;
-	if (downscroll) //flip for downscroll
-		pos.y += y;
-	else
-		pos.y -= y;
+ 	pos.x += rotatedPos.x;
+	pos.y += rotatedPos.y;
 
 	pos = openfl_Matrix * pos;
-	pos.z = (z * 0.001 * 1.5); //need to apply z after so it looks right
+	pos.z = ((z) * 0.001 * 1.5); //need to apply z after so it looks right
 	gl_Position = perspectiveMatrix * viewMatrix * pos;
 }
 
