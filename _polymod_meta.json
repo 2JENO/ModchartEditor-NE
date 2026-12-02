@@ -3,7 +3,7 @@
   "title": "Modchart Editor",
   "author": "NightEngine",
   "description": "In-game modchart editor.",
-  "type": "Mod",
+  "type": "Addon",
   "api_version": "0.1.0",
   "mod_version": "1.0.0",
   "config": {
