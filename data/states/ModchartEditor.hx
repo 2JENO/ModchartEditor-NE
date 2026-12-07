@@ -1,4 +1,4 @@
-// STABLE CNE ModchartEditor.hx ported to NightEngine.
+﻿// STABLE CNE ModchartEditor.hx ported to NightEngine.
 // Ground truth: mods/Voiid Chronicles/data/states/ModchartEditor.hx (1352 lines).
 // Stable behaviour is kept: hardcoded event types, <Init> preservation, shader
 // init / iTime / speed, setCameraShader and the noteModchart manager.
@@ -22,6 +22,7 @@ import funkin.ui.components.codename.UISubstateWindow;
 import funkin.ui.components.codename.UIState;
 import funkin.ui.debug.editors.EditorTreeMenu;
 import funkin.backend.util.SortedArrayUtil;
+import funkin.backend.data.stage.StageData;
 import flixel.input.keyboard.FlxKey;
 import funkin.backend.util.ShaderResizeFix;
 import flixel.addons.display.FlxBackdrop;
@@ -37,7 +38,6 @@ import funkin.graphics.shaders.CustomShader;
 import ModchartEventObjects;
 import UIScrollBarHorizontal;
 
-var enableDebug:Bool = false;
 public static var CURRENT_EVENT:EventObject = null; //event used by edit substate
 public static var EVENT_EDIT_CALLBACK:Void->Void = null;
 public static var EVENT_EDIT_CANCEL_CALLBACK:Void->Void = null;
@@ -179,25 +179,94 @@ function _modchartFSPath(fileName:String):String {
 	return Paths.getSharedPath(rel);
 }
 
-var __pcStep = "start";
-function __pcLog(step) {
-	if (!enableDebug) return;
-	__pcStep = step;
-	var f = sys.io.File.append("modchart_restore_debug.txt");
-	f.writeString(step + "\n");
-	f.close();
+function addStageImage(img:String, ?scroll:Float = 0.9, ?zoom:Float = 1.0) {
+	var spr = new FlxSprite().loadGraphic(Paths.image(img));
+	if (spr == null) return;
+	spr.scrollFactor.set(scroll, scroll);
+	if (zoom != 1.0) {
+		spr.setGraphicSize(Std.int(spr.width * zoom));
+		spr.updateHitbox();
+	}
+	spr.cameras = [camGame];
+	add(spr);
 }
 
-function postCreate() {
+// 곡 JSON의 stage 값을 읽어 해당 스테이지의 배경 이미지를 미리보기로 쌓는다.
+function loadStagePreview() {
+	var stageName:String = "mainStage";
+	if (PlayState.SONG != null && PlayState.SONG.stage != null && PlayState.SONG.stage != "")
+		stageName = PlayState.SONG.stage;
+
+	var stageFile:Dynamic = null;
 	try {
-		__postCreateImpl();
-	} catch (e:Dynamic) {
-		__pcLog("ERROR step=" + __pcStep + " e=" + e);
+		stageFile = StageData.getStageFile(stageName);
+	} catch (e:Dynamic) {}
+	if (stageFile != null) {
+		var zoom:Dynamic = Reflect.field(stageFile, "defaultZoom");
+		if (zoom != null) defaultCamZoom = zoom;
+	}
+
+	var preload:Dynamic = (stageFile == null) ? null : Reflect.field(stageFile, "preload");
+	var picks:Array<String> = [];
+	if (preload != null) {
+		try {
+			for (key in Reflect.fields(preload)) {
+				if (key.indexOf("images/") != 0) continue;
+				var img = key.substr(7);
+				if (img.length == 0 || img.lastIndexOf("/") == img.length - 1) continue; // 폴더
+				if (img.indexOf("lightmap") >= 0 || img.indexOf("smoke") >= 0 || img.indexOf("crowd") >= 0) continue;
+				if (img.indexOf("sky") >= 0 || img.indexOf("bg") >= 0 || img.indexOf("back") >= 0
+					|| img.indexOf("street") >= 0 || img.indexOf("city") >= 0 || img.indexOf("highway") >= 0
+					|| img.indexOf("foreground") >= 0 || img == "stagefront" || img == "stagecurtains") {
+					if (!picks.contains(img)) picks.push(img);
+				}
+			}
+		} catch (e:Dynamic) {}
+	}
+
+	stage = null;
+	if (stageName == "mainStage" || picks.length == 0) {
+		// 기본 무대는 StageWeek1.hx 구성 그대로
+		var bg = new FlxSprite(-600, -200).loadGraphic(Paths.image('stageback'));
+		bg.scrollFactor.set(0.9, 0.9);
+		bg.cameras = [camGame];
+		add(bg);
+
+		var stageFront = new FlxSprite(-650, 600).loadGraphic(Paths.image('stagefront'));
+		stageFront.scrollFactor.set(0.9, 0.9);
+		stageFront.setGraphicSize(Std.int(stageFront.width * 1.1));
+		stageFront.updateHitbox();
+		stageFront.cameras = [camGame];
+		add(stageFront);
+
+		var stageLight1 = new FlxSprite(-125, -100).loadGraphic(Paths.image('stage_light'));
+		stageLight1.scrollFactor.set(0.9, 0.9);
+		stageLight1.setGraphicSize(Std.int(stageLight1.width * 1.1));
+		stageLight1.updateHitbox();
+		stageLight1.cameras = [camGame];
+		add(stageLight1);
+
+		var stageLight2 = new FlxSprite(1225, -100).loadGraphic(Paths.image('stage_light'));
+		stageLight2.scrollFactor.set(0.9, 0.9);
+		stageLight2.setGraphicSize(Std.int(stageLight2.width * 1.1));
+		stageLight2.updateHitbox();
+		stageLight2.flipX = true;
+		stageLight2.cameras = [camGame];
+		add(stageLight2);
+
+		var stageCurtains = new FlxSprite(-500, -300).loadGraphic(Paths.image('stagecurtains'));
+		stageCurtains.scrollFactor.set(1.3, 1.3);
+		stageCurtains.setGraphicSize(Std.int(stageCurtains.width * 0.9));
+		stageCurtains.updateHitbox();
+		stageCurtains.cameras = [camGame];
+		add(stageCurtains);
+	} else {
+		for (img in picks)
+			addStageImage(img);
 	}
 }
 
-function __postCreateImpl() {
-	__pcLog("postCreate begin");
+function postCreate() {
 	// NE selection state temporarily switched the active mod so this script could
 	// be found. Restore the original mod directory before loading any assets.
 	var origMod = getVar("MODCHART_ORIG_MOD");
@@ -207,7 +276,6 @@ function __postCreateImpl() {
 	Reflect.setField(Conductor, "beatsPerMeasure", 4);
 	Reflect.setField(Conductor, "stepsPerBeat", 4);
 	Reflect.setField(Conductor, "curBeatFloat", Conductor.curDecBeat);
-	__pcLog("conductor shims done");
 
 	topMenu = [
 		{
@@ -363,7 +431,6 @@ function __postCreateImpl() {
 
 
 
-	__pcLog("topMenu done");
 	defaultValueList.clear();
 	currentValueList.clear();
 
@@ -386,10 +453,7 @@ function __postCreateImpl() {
 	camEditorTop.bgColor = 0;
 	FlxG.cameras.add(camEditorTop);
 
-	__pcLog("cameras done");
-	__pcLog("before UITopMenu");
 	var tmSpr = new UITopMenu(topMenu);
-	__pcLog("UITopMenu done");
 	tmSpr.scrollFactor.set(1,1);
 	tmSpr.cameras = [camEditorTop];
 	add(tmSpr);
@@ -412,50 +476,11 @@ function __postCreateImpl() {
 	//add(bg);
 	//bg.cameras = [camGame];
 
-	// StageWeek1.hx와 같은 배경 구성 (고정 이미지 + 패럴랙스)
-	var bg = new FlxSprite(-600, -200).loadGraphic(Paths.image('stageback'));
-	bg.scrollFactor.set(0.9, 0.9);
-	bg.cameras = [camGame];
-	add(bg);
-
-	var stageFront = new FlxSprite(-650, 600).loadGraphic(Paths.image('stagefront'));
-	stageFront.scrollFactor.set(0.9, 0.9);
-	stageFront.setGraphicSize(Std.int(stageFront.width * 1.1));
-	stageFront.updateHitbox();
-	stageFront.cameras = [camGame];
-	add(stageFront);
-
-	var stageLight1 = new FlxSprite(-125, -100).loadGraphic(Paths.image('stage_light'));
-	stageLight1.scrollFactor.set(0.9, 0.9);
-	stageLight1.setGraphicSize(Std.int(stageLight1.width * 1.1));
-	stageLight1.updateHitbox();
-	stageLight1.cameras = [camGame];
-	add(stageLight1);
-
-	var stageLight2 = new FlxSprite(1225, -100).loadGraphic(Paths.image('stage_light'));
-	stageLight2.scrollFactor.set(0.9, 0.9);
-	stageLight2.setGraphicSize(Std.int(stageLight2.width * 1.1));
-	stageLight2.updateHitbox();
-	stageLight2.flipX = true;
-	stageLight2.cameras = [camGame];
-	add(stageLight2);
-
-	var stageCurtains = new FlxSprite(-500, -300).loadGraphic(Paths.image('stagecurtains'));
-	stageCurtains.scrollFactor.set(1.3, 1.3);
-	stageCurtains.setGraphicSize(Std.int(stageCurtains.width * 0.9));
-	stageCurtains.updateHitbox();
-	stageCurtains.cameras = [camGame];
-	add(stageCurtains);
-
-	stage = null;
-	defaultCamZoom = 1;
-	__pcLog("stage layers done");
+	loadStagePreview();
 
 	FlxG.mouse.visible = true;
 
-	__pcLog("before createStrumlines");
 	createStrumlines();
-	__pcLog("createStrumlines done");
 
 	songPosInfo = new UIText(FlxG.width - 30 - 400, 35, 400, "00:00\nBeat: 0\nStep: 0\nMeasure: 0\nBPM: 0\nTime Signature: 4/4");
 	songPosInfo.alignment = "right";
@@ -467,10 +492,8 @@ function __postCreateImpl() {
 	timelineWindow.cameras = [camEditor];
 	add(timelineWindow);
 	
-	__pcLog("before scrollBar");
 	scrollBar = new UIScrollBarHorizontal();
 	scrollBar.newnew(250, timelineWindow.y+5, 1000, 0, 10, 1280-270, 20);
-	__pcLog("scrollBar done");
 	scrollBar.onChange = function(v) {
 		if (!FlxG.sound.music.playing)
 			Conductor.songPosition = Conductor.stepToMs(v) + Conductor.offset;
@@ -487,7 +510,6 @@ function __postCreateImpl() {
 		scrollBar.cameras = [camEditor];
 	add(scrollBarTarget);
 
-	__pcLog("before hoverBox");
 	hoverBox = new FlxSprite(-100,0);
 	hoverBox.makeGraphic(1,1);
 	hoverBox.setGraphicSize(ROW_SIZE,ROW_SIZE);
@@ -496,11 +518,8 @@ function __postCreateImpl() {
 	add(hoverBox);
 
 
-	__pcLog("before loadSong");
 	loadSong();
-	__pcLog("loadSong done");
 	loadEvents();
-	__pcLog("loadEvents done");
 	buildXMLFromEvents();
 
 	
@@ -593,7 +612,6 @@ function __postCreateImpl() {
 	eventGroup.active = eventGroup.visible = false;
 	add(eventGroup);
 	eventGroup.cameras = [camTimeline];
-	__pcLog("eventGroup done");
 
 	eventGroupContainer = new EventGroupContainer();
 	eventGroupContainer.eventGroup = eventGroup;
@@ -608,7 +626,6 @@ function __postCreateImpl() {
 	selectionBox.incorporeal = true;
 	selectionBox.cameras = [camTimeline];
 	add(selectionBox);
-	__pcLog("postCreate end");
 }
 
 
@@ -650,15 +667,6 @@ function createStrumlines() {
 	}
 }
 
-var __topMark = "";
-function __topLog(m) {
-	if (!enableDebug) return;
-	__topMark = m;
-	var f = sys.io.File.append("modchart_restore_debug.txt");
-	f.writeString("TOP " + m + "\n");
-	f.close();
-}
-__topLog("before update vars");
 var _fullscreen = false;
 var _timelineScrollY = 0;
 var __crochet:Float = 0;
@@ -765,72 +773,166 @@ function updateUI() {
 	scrollBar.size = (1280-250)/ROW_SIZE;
 	scrollBar.start = curStepFloat - (scrollBar.size / 2);
 }
-__topLog("before drag vars");
 var dragStartPos = null;
 var isDragging = false;
+
+// Event drag state: pressing on an event starts a potential drag; moving past a
+// small threshold switches from "click to edit" to "drag to move".
+var pressEvent = null;
+var eventDragActive:Bool = false;
+var eventDragData = []; // [{obj:EventObject, origStep:Float}]
+var eventDragStartMouseX:Float = 0;
+var eventDragStepDelta:Int = 0;
+
+function eventAtPos(mousePos) {
+	for(i in eventGroup.getVisibleStartIndex()...eventGroup.getVisibleEndIndex()) {
+		var obj = eventGroup.members[i];
+		if (obj != null && obj.overlapsPoint(mousePos, true)) return obj;
+	}
+	return null;
+}
+
+function draggedEventSet() {
+	if (selectedEvents.contains(pressEvent)) {
+		var objs = [];
+		for (e in selectedEvents) objs.push(e);
+		return objs;
+	}
+	resetSelection();
+	selectEvent(pressEvent, false);
+	return [pressEvent];
+}
+
+function rowNameForEvent(e) {
+	var n = e.type;
+	switch(e.type) {
+		case "setShaderProperty" | "tweenShaderProperty":
+			n = e.name + "." + e.property;
+		case "setModifierValue" | "tweenModifierValue":
+			n = e.name;
+	}
+	return n;
+}
+
+function beginEventDrag() {
+	eventDragActive = true;
+	eventDragData = [];
+	eventDragStepDelta = 0;
+
+	var objs = draggedEventSet();
+
+	// Alt+drag duplicates the dragged events, then moves the copies.
+	if (FlxG.keys.pressed.ALT) {
+		var clones = [];
+		for (e in objs) {
+			e.selected = false;
+			e.updateEvent();
+			selectedEvents.remove(e);
+
+			var ne = copyEvent(e.event);
+			SortedArrayUtil.addSorted(events, ne, function(n){return n.step;});
+			var obj = new EventObject(ne);
+			obj.x = ne.step*ROW_SIZE;
+			obj.y = timelineList.indexOf(rowNameForEvent(ne))*ROW_SIZE;
+			obj.cameras = [camTimeline];
+			eventGroup.addSorted(obj);
+			obj.updateEvent();
+			selectEvent(obj, false);
+			clones.push(obj);
+		}
+		refreshEventTimings();
+		objs = clones;
+	}
+
+	for (obj in objs)
+		eventDragData.push({obj: obj, origStep: obj.event.step});
+}
+
+function updateEventDrag(mousePos) {
+	eventDragStepDelta = Math.round((mousePos.x - eventDragStartMouseX) / ROW_SIZE);
+	for (d in eventDragData) {
+		var ns = Math.max(0, d.origStep + eventDragStepDelta);
+		d.obj.x = ns * ROW_SIZE;
+		d.obj.updateEvent();
+	}
+}
+
+function commitEventDrag() {
+	for (d in eventDragData) {
+		d.obj.event.step = Math.max(0, d.origStep + eventDragStepDelta);
+		d.obj.x = d.obj.event.step * ROW_SIZE;
+	}
+	sortAllEvents();
+	refreshEventTimings();
+}
+
 function updateInputs() {
 
 	if(FlxG.keys.justPressed.ANY && currentFocus == null)
 		UIUtil.processShortcuts(topMenu);
 
-	if (scrollBarWrapper) scrollBar.spr.active = !isDragging;
-	else scrollBar.active = !isDragging;
-	
+	if (scrollBarWrapper) scrollBar.spr.active = !isDragging && !eventDragActive;
+	else scrollBar.active = !isDragging && !eventDragActive;
 
-	//if (timelineWindow.hovered) {
-		var mousePos = FlxG.mouse.getWorldPosition(camTimeline);
-		if (FlxG.mouse.justPressed && timelineWindow.hovered) {
-			dragStartPos = FlxG.mouse.getWorldPosition(camTimeline);
+	var mousePos = FlxG.mouse.getWorldPosition(camTimeline);
+	if (FlxG.mouse.justPressed) {
+		if (timelineWindow.hovered) {
+			dragStartPos = mousePos;
 			isDragging = false;
-		} else if (FlxG.mouse.justReleased) {
-
-			if (isDragging) {
-				resetSelection();
-				for(i in 0...eventGroup.members.length) {
-					var obj = eventGroup.members[i];
-					if (!selectedEvents.contains(obj) && 
-						(selectionBox.x + selectionBox.bWidth > obj.x) && (selectionBox.x < obj.x + obj.width) && 
-						(selectionBox.y + selectionBox.bHeight > obj.y) && (selectionBox.y < obj.y + obj.height)) {
-						selectEvent(obj, false);
-					}
-				}
-			}
-
-
+			eventDragActive = false;
+			eventDragData = null;
+			pressEvent = FlxG.keys.pressed.CONTROL ? null : eventAtPos(mousePos);
+			eventDragStartMouseX = mousePos.x;
+		} else {
 			dragStartPos = null;
+			pressEvent = null;
 		}
+	}
 
-		hoverBox.x = Math.floor(mousePos.x / ROW_SIZE) * ROW_SIZE;
-		hoverBox.y = Math.floor(mousePos.y / ROW_SIZE) * ROW_SIZE;
-
-		selectionBox.visible = false;
-
-		if (dragStartPos != null) {
-			if (FlxG.mouse.pressed && (Math.abs(mousePos.x - dragStartPos.x) > 20 || Math.abs(mousePos.y - dragStartPos.y) > 20)) {
-				isDragging = true;
-			}
+	// Drag threshold: a small move on an event starts event-drag, a larger move
+	// on empty space starts marquee selection.
+	if (dragStartPos != null && FlxG.mouse.pressed && !isDragging && !eventDragActive) {
+		var dx = mousePos.x - dragStartPos.x;
+		var dy = mousePos.y - dragStartPos.y;
+		if (pressEvent != null && Math.abs(dx) + Math.abs(dy) > 4) {
+			beginEventDrag();
+		} else if (pressEvent == null && (Math.abs(dx) > 20 || Math.abs(dy) > 20)) {
+			isDragging = true;
 		}
-		if (FlxG.mouse.pressed && dragStartPos != null && isDragging) {
-			selectionBox.visible = true;
-			selectionBox.x = Math.min(mousePos.x, dragStartPos.x);
-			selectionBox.y = Math.min(mousePos.y, dragStartPos.y);
-			selectionBox.bWidth = Std.int(Math.abs(mousePos.x - dragStartPos.x));
-			selectionBox.bHeight = Std.int(Math.abs(mousePos.y - dragStartPos.y));
-		}
+	}
 
+	if (eventDragActive && FlxG.mouse.pressed) {
+		updateEventDrag(mousePos);
+	}
 
-		if (FlxG.mouse.justReleased && !isDragging && timelineWindow.hovered) {
-			var clickedEvent:EventObject = null;
-			for(i in eventGroup.getVisibleStartIndex()...eventGroup.getVisibleEndIndex()) {
+	hoverBox.x = Math.floor(mousePos.x / ROW_SIZE) * ROW_SIZE;
+	hoverBox.y = Math.floor(mousePos.y / ROW_SIZE) * ROW_SIZE;
+
+	selectionBox.visible = false;
+
+	if (FlxG.mouse.pressed && dragStartPos != null && isDragging) {
+		selectionBox.visible = true;
+		selectionBox.x = Math.min(mousePos.x, dragStartPos.x);
+		selectionBox.y = Math.min(mousePos.y, dragStartPos.y);
+		selectionBox.bWidth = Std.int(Math.abs(mousePos.x - dragStartPos.x));
+		selectionBox.bHeight = Std.int(Math.abs(mousePos.y - dragStartPos.y));
+	}
+
+	if (FlxG.mouse.justReleased) {
+		if (eventDragActive) {
+			commitEventDrag();
+		} else if (isDragging) {
+			resetSelection();
+			for(i in 0...eventGroup.members.length) {
 				var obj = eventGroup.members[i];
-				if (obj.overlapsPoint(mousePos, true)) {
-					if (clickedEvent == null) {
-						
-						clickedEvent = obj;
-					}
-					break;
+				if (!selectedEvents.contains(obj) &&
+					(selectionBox.x + selectionBox.bWidth > obj.x) && (selectionBox.x < obj.x + obj.width) &&
+					(selectionBox.y + selectionBox.bHeight > obj.y) && (selectionBox.y < obj.y + obj.height)) {
+					selectEvent(obj, false);
 				}
 			}
+		} else if (timelineWindow.hovered) {
+			var clickedEvent:EventObject = eventAtPos(mousePos);
 
 			if (FlxG.keys.pressed.CONTROL) {
 				if (clickedEvent != null)
@@ -845,15 +947,14 @@ function updateInputs() {
 			}
 		}
 
-		if (FlxG.mouse.justReleased) {
-			isDragging = false;
-		}
-	//}
-
-	
+		dragStartPos = null;
+		isDragging = false;
+		eventDragActive = false;
+		eventDragData = null;
+		pressEvent = null;
+	}
 }
 
-__topLog("before addEvent");
 function addEvent(step, name) {
 	if (name == null || name == "") return; // timelineList 범위 밖 클릭
 	updateEvents(step);
@@ -921,7 +1022,6 @@ function addEvent(step, name) {
 	resetSelection();
 }
 
-__topLog("before editEvent");
 function editEvent(e:EventObject, justPlaced:Bool) {
 	CURRENT_EVENT = e;
 	EVENT_EDIT_CALLBACK = function() {
@@ -957,7 +1057,6 @@ function editEvent(e:EventObject, justPlaced:Bool) {
 	//selectEvent(e, true);
 }
 
-__topLog("before loadSong def");
 function loadSong() {
 	// CNE Conductor.setupSong(SONG) -> NE mapBPMChanges + bpm
 	Conductor.mapBPMChanges(PlayState.SONG);
@@ -983,7 +1082,6 @@ function loadSong() {
 	scrollBar.length = Conductor.getStep(FlxG.sound.music.length);
 }
 
-__topLog("before loadDefaults def");
 function loadDefaults() {
 	var colorswapShader = new CustomShader("colorswap");
 	shaders["colorswap"] = colorswapShader;
@@ -1000,7 +1098,6 @@ function loadDefaults() {
 
 
 
-__topLog("before loadEvents def");
 function loadEvents() {
 	loadDefaults();
 
@@ -1213,7 +1310,6 @@ function loadEvents() {
 	refreshEventTimings();
 }
 
-__topLog("before resetValuesToDefault");
 function resetValuesToDefault() {
 	for (obj => value in defaultValueList) {
 		var data = obj.split(".");
@@ -1230,7 +1326,6 @@ function resetValuesToDefault() {
 
 
 
-__topLog("before refreshEventTimings");
 function refreshEventTimings() {
 	eventIndexMap.clear();
 
@@ -1267,7 +1362,6 @@ function refreshEventTimings() {
 		}
 	}
 }
-__topLog("before createEventObjects");
 function createEventObjects() {
 	for (i in 0...events.length) {
 		var e = events[i];
@@ -1280,11 +1374,6 @@ function createEventObjects() {
 		}
 
 		var obj = new EventObject(e);
-		if (i == 0) {
-			var f = sys.io.File.append("modchart_restore_debug.txt");
-			f.writeString("first EventObject cls=" + Type.getClassName(Type.getClass(obj)) + " ev=" + (obj.event == null ? "null" : "ok") + "\n");
-			f.close();
-		}
 		obj.x = e.step*ROW_SIZE;
 		obj.y = timelineList.indexOf(n)*ROW_SIZE;
 		obj.cameras = [camTimeline];
@@ -1429,7 +1518,6 @@ function updateEvents(?forceStep:Float = null) {
 }
 
 
-__topLog("before buildXMLFromEvents");
 function buildXMLFromEvents() {
 	var newXml = Xml.createElement("Modchart");
 	var initEvents = Xml.createElement("Init");
@@ -1554,7 +1642,8 @@ function _exit() {
 	// FreeplayState 직접 복귀는 NE에서 크래시가 나므로 EditorTreeMenu 선택 화면으로 돌아간다.
 	var s = new EditorTreeMenu();
 	s.scriptName = "ModchartEditorSelection";
-	Mods.currentModDirectory = "_ModchartEditor";
+	Mods.currentModDirectory = "";
+	//Mods.currentModDirectory = "_ModchartEditor";
 	FlxG.switchState(s);
 }
 function _modchart_editshaders() {
@@ -1797,4 +1886,3 @@ function sortAllEvents() {
 		else return 0;
 	});
 }
-__topLog("script end");

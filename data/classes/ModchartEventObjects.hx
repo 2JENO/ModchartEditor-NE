@@ -84,10 +84,7 @@ class EventGroup extends MusicBeatGroup {
 		return e;
 	}
 
-	var enableDebug:Bool = false;
-
 	public var conductorPos:Float = 0;
-	public static var __eventErrLogged:Bool = false;
 	public function _update(elapsed:Float):Void {
 		var begin = SortedArrayUtil.binarySearch(members, conductorPos-1, getVarForEachAdd);
 		var end = SortedArrayUtil.binarySearch(members, conductorPos+((1280-250)/20), getVarForEachRemove);
@@ -95,17 +92,7 @@ class EventGroup extends MusicBeatGroup {
 		for(i in begin...end) {
 			var sprite = members[i];
 			if (sprite == null) continue;
-			try {
-				sprite.update(elapsed);
-			} catch (e:Dynamic) {
-				if (!enableDebug) return;
-				if (!__eventErrLogged) {
-					__eventErrLogged = true;
-					var f = sys.io.File.append("modchart_restore_debug.txt");
-					f.writeString("event update error: " + e + "\n");
-					f.close();
-				}
-			}
+			sprite.update(elapsed);
 		}
 	}
 	public function _draw():Void {
@@ -115,21 +102,8 @@ class EventGroup extends MusicBeatGroup {
 		for(i in begin...end) {
 			var sprite = members[i];
 			if (sprite == null) continue;
-			try {
-				sprite.cameras = this.cameras;
-				sprite.draw();
-			} catch (e:Dynamic) {
-				if (!__eventErrLogged) {
-					__eventErrLogged = true;
-					var f = sys.io.File.append("modchart_restore_debug.txt");
-					f.writeString("event draw error: " + e
-						+ " cls=" + Type.getClassName(Type.getClass(sprite))
-						+ " cams=" + (sprite.cameras == null ? "null" : Std.string(sprite.cameras.length))
-						+ " ev=" + (sprite.event == null ? "null" : Std.string(sprite.event.type))
-						+ " groupCams=" + (this.cameras == null ? "null" : Std.string(this.cameras.length)) + "\n");
-					f.close();
-				}
-			}
+			sprite.cameras = this.cameras;
+			sprite.draw();
 		}
 	}
 }
