@@ -1,7 +1,7 @@
 {
   "mod_id": "ModchartEditor-FunkinModchart",
-  "title": "Modchart Editor - FunkinModchart",
-  "author": "CodenameEngine",
+  "title": "MTEditor-FunkinModchart",
+  "author": "TheZoroForce240",
   "description": "FunkinModchart modifier items and tween events (requires funkin-modchart).",
   "type": "Mod",
   "api_version": "0.1.0",

@@ -1,7 +1,7 @@
 //
-import modchart.backend.standalone.adapters.codename.Codename;
+import modchart.backend.standalone.adapters.night.Night;
 
-class EditorAdapter extends modchart.backend.standalone.adapters.codename.Codename {
+class EditorAdapter extends modchart.backend.standalone.adapters.night.Night {
     public var downscroll = false;
     public var strumLines = [];
     public var camHUD = null;
@@ -51,9 +51,9 @@ class EditorAdapter extends modchart.backend.standalone.adapters.codename.Codena
 	}
 
 	public function getPlayerFromArrow(arrow:FlxSprite) {
-        for (i => group in strumLines) {
-            if (group.contains(arrow)) return i;
-        }
+		for (i => group in strumLines) {
+			if (group.contains(arrow)) return i;
+		}
 		return 0;
 	}
 
