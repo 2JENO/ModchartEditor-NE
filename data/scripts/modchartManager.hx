@@ -81,9 +81,9 @@ function setShaderVal(shader:Dynamic, name:String, val:Dynamic) {
 	if (shader == null) return;
 	var arr = setValue(val);
 	var p = null;
-	try { p = Reflect.field(shader.data, name); } catch(e) {}
+	try { p = Reflect.field(shader.data, name); } catch(e:Dynamic) {}
 	if (p != null) {
-		try { Reflect.setField(p, "value", arr); return; } catch(e) {}
+		try { Reflect.setField(p, "value", arr); return; } catch(e:Dynamic) {}
 	}
 	var q = pendingShaderValues.get(shader);
 	if (q == null) { q = []; pendingShaderValues.set(shader, q); }
@@ -94,9 +94,9 @@ function flushShaderValues() {
 		var rest = [];
 		for (u in q) {
 			var p = null;
-			try { p = Reflect.field(shader.data, u.name); } catch(e) {}
+			try { p = Reflect.field(shader.data, u.name); } catch(e:Dynamic) {}
 			if (p != null) {
-				try { Reflect.setField(p, "value", u.val); } catch(e) {}
+				try { Reflect.setField(p, "value", u.val); } catch(e:Dynamic) {}
 			} else
 				rest.push(u);
 		}
@@ -111,12 +111,10 @@ function numVal(v:Dynamic):Float {
 }
 function getShaderVal(shader:Dynamic, name:String):Dynamic {
 	if (shader == null) return null;
-	try { return shader.hget(name); } catch(e) { return null; }
+	try { return shader.hget(name); } catch(e:Dynamic) { return null; }
 }
-// Korean TODO: NE에는 CNE의 curBeatFloat가 없다. 에디터가 매 프레임 Reflect로 동기화한다.
 function getCurBeatFloat():Float {
-	var v = Reflect.field(Conductor, "curBeatFloat");
-	return v != null ? v : Conductor.curDecBeat;
+	return Conductor.curDecBeat;
 }
 
 //different shader code for each strum (for specific mods)
@@ -231,7 +229,7 @@ function postUpdate(elapsed)
 					updateStrum(strum, p);
 				}
 			}
-		} catch(e) {}
+		} catch(e:Dynamic) {}
 
 		if (PlayState.instance != null)
 		{
@@ -284,7 +282,7 @@ function postUpdate(elapsed)
 					setShaderVal(n.shader, "noteCurPos", [curPos, curPos, nextCurPos, nextCurPos]);
 					setShaderVal(n.shader, "scrollSpeed", strumLines.members[p].members[n.strumID].getScrollSpeed(n));
 				});
-			} catch(e) {}
+			} catch(e:Dynamic) {}
 		}
 	}
 }
@@ -333,7 +331,7 @@ function onDeleteNote(e) {
 	// Korean TODO: NE의 onNoteDelete 이벤트 객체 구조가 CNE와 다를 수 있어 감싼다.
 	try {
 		putPerspectiveShader(e.note.shader, e.note.strumLine.ID, e.note.strumID);
-	} catch(err) {}
+	} catch(err:Dynamic) {}
 }
 
 function reconstructModTable()
@@ -348,7 +346,7 @@ function reconstructModTable()
 	{
 		modTable.push([]);
 		if (PlayState.instance != null) {
-			try { modchartManagerKeyCount = strumLineKeyCounts[p]; } catch(e) {}
+			try { modchartManagerKeyCount = strumLineKeyCounts[p]; } catch(e:Dynamic) {}
 		}
 		for (i in 0...modchartManagerKeyCount)
 		{
@@ -412,7 +410,7 @@ public function initModchart()
 					strum.shader = getPerspectiveShader(p, strum.ID);
 				}
 			}
-		} catch(e) {}
+		} catch(e:Dynamic) {}
 	}
 
 	/*if (PlayState.instance != null) {
@@ -645,7 +643,7 @@ public function ease(beat:Float, timeInBeats:Float, easeName:String, data:String
 {
 	var arguments = StringTools.replace(StringTools.trim(data), ' ', '').split(',');
 
-	var time = Conductor.getTimeForStep(beat*4);
+	var time = Conductor.stepToMs(beat*4);
 
 	for (i in 0...Math.floor(arguments.length/2))
 	{
@@ -662,7 +660,7 @@ public function set(beat:Float, data:String)
 {
 	var arguments = StringTools.replace(StringTools.trim(data), ' ', '').split(',');
 
-	var time = Conductor.getTimeForStep(beat*4);
+	var time = Conductor.stepToMs(beat*4);
 
 	for (i in 0...Math.floor(arguments.length/2))
 	{

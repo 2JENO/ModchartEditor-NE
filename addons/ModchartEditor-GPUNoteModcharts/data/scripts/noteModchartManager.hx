@@ -46,7 +46,7 @@ function postUpdate(elapsed)
 				n.forceIsOnScreen = true;
 				//n.shader.viewMatrix = modchartCamera.viewMatrix;
 				//n.shader.songPosition = Conductor.songPosition;
-				//n.shader.curBeat = Conductor.curBeatFloat;
+				//n.shader.curBeat = Conductor.curDecBeat;
 				//n.shader.downscroll = downscroll;
 				n.shader.isSustainNote = n.isSustainNote;
 				//if (n.isSustainNote)
@@ -97,7 +97,7 @@ function updateStrum(strum, p) {
 	strum.shader.viewMatrix = modchartCamera.viewMatrix;
 	strum.shader.perspectiveMatrix = modchartCamera.perspectiveMatrix;
 	strum.shader.songPosition = Conductor.songPosition;
-	strum.shader.curBeat = Conductor.curBeatFloat;
+	strum.shader.curBeat = Conductor.curDecBeat;
 
 	strum.shader.strumID = strum.ID;
 	strum.shader.strumLineID = p;

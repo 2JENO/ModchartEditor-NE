@@ -25,10 +25,18 @@ function getEventNameFromItem(item) {
     return "tweenShaderProperty";
 }
 
+// Old NE modcharts keep shaders in shaders/, newer ones in shaders/modcharts/.
+function resolveShaderPath(name:String):String {
+    if (name == null) return name;
+    if (Paths.fileExists('shaders/modcharts/$name.frag', TEXT, false) || Paths.fileExists('shaders/modcharts/$name.vert', TEXT, false))
+        return 'modcharts/$name';
+    return name;
+}
+
 function setupItemsFromXMLGame(xml) {
     for (node in xml.elementsNamed("Shader")) {
 
-        var path = "modcharts/" + node.get("shader");
+        var path = resolveShaderPath(node.get("shader"));
         var s = new CustomShader(path);
         
         for (prop in node.elementsNamed("Property")) {
@@ -51,7 +59,7 @@ function setupItemsFromXMLGame(xml) {
 function setupItemsFromXMLEditor(xml) {
     for (node in xml.elementsNamed("Shader")) {
 
-        var path = "modcharts/" + node.get("shader");
+        var path = resolveShaderPath(node.get("shader"));
         var s = new CustomShader(path);
 
         var tlStartIndex = timelineList.length;
@@ -73,10 +81,12 @@ function setupItemsFromXMLEditor(xml) {
             camOther.addShader(s);
         }
 
+        var colorStr = node.get("color");
+        if (colorStr == null || colorStr == "") colorStr = "#FFFFFF";
         timelineGroups.push({
             startIndex: tlStartIndex,
             endIndex: timelineList.length,
-            color: FlxColor.fromString(node.get("color")),
+            color: FlxColor.fromString(colorStr),
             bg: null
         });
     }
@@ -90,7 +100,7 @@ function copyXMLItems(xml, output, packaged) {
         }
 
         if (packaged) {
-            var path = "shaders/modcharts/" + event.get("shader");
+            var path = "shaders/" + resolveShaderPath(event.get("shader"));
             if (Assets.exists(path+".frag")) {
                 event.set("fragCode", Bytes.ofString(Assets.getText(path+".frag")).toHex()); //ensures that shader code wont break xml parsing
             } else {
