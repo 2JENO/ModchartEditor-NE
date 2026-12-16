@@ -7,7 +7,7 @@
   "api_version": "0.1.0",
   "mod_version": "1.0.0",
   "config": {
-    "restart": false,
+    "restart": true,
     "runsGlobally": true
   }
 }
